@@ -1,6 +1,7 @@
 use crate::config::McpServer;
 use crate::Agent;
 use dialoguer::{theme::ColorfulTheme, FuzzySelect};
+use similar::TextDiff;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -30,8 +31,12 @@ pub(crate) fn apply_workspace_mcp_config(
         println!("Workspace MCP config already matches {}", path.display());
         return Ok(());
     }
+    println!("Workspace MCP changes: {}", changed_servers.join(", "));
+    print!(
+        "{}",
+        workspace_mcp_diff(&path, existing.as_deref(), &merged)
+    );
     if existing.is_some() {
-        println!("Workspace MCP changes: {}", changed_servers.join(", "));
         let choices = [
             "Apply workspace MCP changes (box.toml wins conflicts)",
             "Keep existing file (skip workspace MCP changes)",
@@ -62,6 +67,19 @@ pub(crate) fn apply_workspace_mcp_config(
         .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
     println!("Merged workspace MCP config into {}", path.display());
     Ok(())
+}
+
+fn workspace_mcp_diff(path: &Path, existing: Option<&str>, merged: &str) -> String {
+    let current_label = if existing.is_some() {
+        format!("{} (current)", path.display())
+    } else {
+        "/dev/null".to_string()
+    };
+    let merged_label = format!("{} (workspace MCP)", path.display());
+    TextDiff::from_lines(existing.unwrap_or_default(), merged)
+        .unified_diff()
+        .header(&current_label, &merged_label)
+        .to_string()
 }
 
 fn backup_file(path: &Path) -> Result<PathBuf, String> {
@@ -221,6 +239,22 @@ fn claude_server_matches(existing: &serde_json::Value, desired: &McpServer) -> b
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn diff_shows_all_changes_and_missing_newline() {
+        let current = "setting = 1\n[mcp_servers.docs]\nurl = \"old\"";
+        let merged = "setting = 1\n[mcp_servers.docs]\nurl = \"new\"\n";
+        let diff = workspace_mcp_diff(Path::new("config.toml"), Some(current), merged);
+        assert!(diff.contains("--- config.toml (current)\n+++ config.toml (workspace MCP)\n"));
+        assert!(diff.contains("-url = \"old\"\n\\ No newline at end of file\n+url = \"new\"\n"));
+    }
+
+    #[test]
+    fn diff_shows_new_file() {
+        let diff = workspace_mcp_diff(Path::new(".mcp.json"), None, "{\n  \"mcpServers\": {}\n}\n");
+        assert!(diff.starts_with("--- /dev/null\n+++ .mcp.json (workspace MCP)\n"));
+        assert!(diff.contains("+{\n+  \"mcpServers\": {}\n+}\n"));
+    }
 
     #[test]
     fn merges_codex_mcp_config_without_losing_project_settings() {
