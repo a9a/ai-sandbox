@@ -3,6 +3,8 @@ ARG DOCKER_CLI_IMAGE=docker:29-cli
 ARG CLAUDE_NODE_IMAGE=node:24-slim@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20
 ARG CODEX_NODE_IMAGE=node:24-slim@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20
 ARG HELM_VERSION=v3.22.0
+ARG MISE_VERSION=2026.10.4
+ARG MISE_MINISIGN_KEY=RWTC3g8W3z4RZK3V3qv7fa1QY4JEWyBtqIHW+85QlJpZc5yG+uNYNBSZ
 
 FROM ${DOCKER_CLI_IMAGE} AS dockercli
 
@@ -23,13 +25,30 @@ RUN apk add --no-cache curl tar && \
 
 FROM ${CLAUDE_NODE_IMAGE} AS claude-base
 ARG CLAUDE_CODE_VERSION=2.1.346
+ARG MISE_VERSION
+ARG MISE_MINISIGN_KEY
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     git \
     curl \
     gosu \
     ca-certificates \
+    minisign \
     && rm -rf /var/lib/apt/lists/*
+
+# Download a pinned mise release and verify the signed checksum manifest before
+# installing it. Project runtimes remain opt-in via `mise install`.
+RUN set -eux; \
+    base="https://github.com/jdx/mise/releases/download/v${MISE_VERSION}"; \
+    asset="mise-v${MISE_VERSION}-linux-$(dpkg --print-architecture | sed 's/amd64/x64/; s/arm64/arm64/')"; \
+    cd /tmp; \
+    curl -fsSLO "$base/SHASUMS256.txt"; \
+    curl -fsSLO "$base/SHASUMS256.txt.minisig"; \
+    curl -fsSLO "$base/$asset"; \
+    minisign -Vm SHASUMS256.txt -P "$MISE_MINISIGN_KEY"; \
+    grep " ./$asset\$" SHASUMS256.txt | sha256sum -c --strict; \
+    install -m 755 "$asset" /usr/local/bin/mise; \
+    rm -f SHASUMS256.txt SHASUMS256.txt.minisig "$asset"
 
 RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}
 
@@ -38,6 +57,8 @@ RUN usermod -l devops node && \
     usermod -d /home/devops -m devops
 
 WORKDIR /home/devops/project
+ENV PATH=/home/devops/.local/share/mise/shims:${PATH}
+COPY scripts/mise-profile.sh /etc/profile.d/mise.sh
 
 FROM claude-base AS claude
 COPY scripts/claude-entrypoint.sh /usr/local/bin/claude-entrypoint.sh
@@ -58,6 +79,8 @@ ENTRYPOINT ["/usr/local/bin/claude-entrypoint.sh"]
 
 FROM ${CODEX_NODE_IMAGE} AS codex-base
 ARG CODEX_VERSION=0.177.4
+ARG MISE_VERSION
+ARG MISE_MINISIGN_KEY
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     bubblewrap \
@@ -66,7 +89,22 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     gosu \
     procps \
     ca-certificates \
+    minisign \
     && rm -rf /var/lib/apt/lists/*
+
+# Download a pinned mise release and verify the signed checksum manifest before
+# installing it. Project runtimes remain opt-in via `mise install`.
+RUN set -eux; \
+    base="https://github.com/jdx/mise/releases/download/v${MISE_VERSION}"; \
+    asset="mise-v${MISE_VERSION}-linux-$(dpkg --print-architecture | sed 's/amd64/x64/; s/arm64/arm64/')"; \
+    cd /tmp; \
+    curl -fsSLO "$base/SHASUMS256.txt"; \
+    curl -fsSLO "$base/SHASUMS256.txt.minisig"; \
+    curl -fsSLO "$base/$asset"; \
+    minisign -Vm SHASUMS256.txt -P "$MISE_MINISIGN_KEY"; \
+    grep " ./$asset\$" SHASUMS256.txt | sha256sum -c --strict; \
+    install -m 755 "$asset" /usr/local/bin/mise; \
+    rm -f SHASUMS256.txt SHASUMS256.txt.minisig "$asset"
 
 RUN npm install -g @openai/codex@${CODEX_VERSION}
 
@@ -75,6 +113,8 @@ RUN usermod -l devops node && \
     usermod -d /home/devops -m devops
 
 WORKDIR /home/devops/project
+ENV PATH=/home/devops/.local/share/mise/shims:${PATH}
+COPY scripts/mise-profile.sh /etc/profile.d/mise.sh
 
 FROM codex-base AS codex
 COPY scripts/codex-entrypoint.sh /usr/local/bin/codex-entrypoint.sh

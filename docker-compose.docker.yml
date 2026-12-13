@@ -36,6 +36,9 @@ services:
       HTTP_PROXY: http://proxy:3128
       HTTPS_PROXY: http://proxy:3128
       NO_PROXY: localhost,127.0.0.1,proxy,docker-daemon,ai-sandbox-docker-daemon
+      http_proxy: http://proxy:3128
+      https_proxy: http://proxy:3128
+      no_proxy: localhost,127.0.0.1,proxy,docker-daemon,ai-sandbox-docker-daemon
     command:
       - dockerd
       - --host=unix:///run/user/1000/docker.sock
@@ -63,6 +66,7 @@ services:
     environment:
       DOCKER_HOST: unix:///run/user/1000/docker.sock
       NO_PROXY: localhost,127.0.0.1,proxy,docker-daemon,ai-sandbox-docker-daemon
+      no_proxy: localhost,127.0.0.1,proxy,docker-daemon,ai-sandbox-docker-daemon
     volumes:
       - shared_dind_sock:/run/user/1000
 
@@ -76,6 +80,7 @@ services:
     environment:
       DOCKER_HOST: unix:///run/user/1000/docker.sock
       NO_PROXY: localhost,127.0.0.1,proxy,docker-daemon,ai-sandbox-docker-daemon
+      no_proxy: localhost,127.0.0.1,proxy,docker-daemon,ai-sandbox-docker-daemon
     volumes:
       - shared_dind_sock:/run/user/1000
 

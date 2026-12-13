@@ -205,6 +205,40 @@ Generated Compose overrides, instruction files, and the retained list of dynamic
 
 Docker-enabled Claude/Codex profiles use one shared rootless Docker daemon and Unix socket (`DOCKER_HOST=unix:///run/user/1000/docker.sock`). Both images install `docker`, `docker compose`, and `helm` from the shared tooling stage in `Dockerfile.agent`. The launcher assigns a workspace-and-mount-specific `COMPOSE_PROJECT_NAME` to interactive sessions to avoid inner Compose collisions. Services published by inner Docker containers are reachable from an agent at `http://ai-sandbox-docker-daemon:<port>` and, for configured `docker_ports`, from host loopback through `host-dind-forwarder`.
 
+## Project runtime tools with mise
+
+Both agent images include a pinned `mise` executable. Declare shared,
+workspace-level development runtimes in `box.toml`:
+
+```toml
+[[workspaces]]
+name = "product-x"
+
+[workspaces.tools]
+node = "22.14.0"
+python = "3.13.1"
+```
+
+Before opening the agent, the launcher runs `mise use --global` for the selected
+workspace's tools. Mise installs missing versions and reuses installed versions.
+Tools are available to all mounts in that workspace's agent container.
+After the container is replaced, the next launch restores tools from `box.toml`.
+There is no persistent tools volume or download cache; restoration may require
+network access and take longer than opening an existing container.
+
+Run `codex-box mise-install` (or `claude-box mise-install`) to install tools
+without opening an agent. Only workspace selection is needed.
+
+`mise-install` requires a named workspace with nonempty `[workspaces.tools]`
+entries; selecting `Current directory` or a workspace without tools reports
+an error. Ordinary launches without tool declarations skip this step.
+An installation failure stops the launch before opening the agent.
+Pin exact versions in `box.toml`. Activation is global within the agent container.
+Installation needs
+proxy-allowed access to each tool's distribution host (for example, Node and
+Python release hosts), in addition to the domains already needed to build the
+agent image.
+
 `just` and `make` are development-only helpers:
 
 ```bash

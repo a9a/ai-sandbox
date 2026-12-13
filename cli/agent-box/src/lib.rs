@@ -157,6 +157,10 @@ fn run_inner(agent: Agent) -> Result<(), String> {
         }
         return reload_proxy();
     }
+    let mise_install = args.first().map(String::as_str) == Some("mise-install");
+    if mise_install && args.len() != 1 {
+        return Err(format!("usage: {} mise-install", agent_box_name(agent)));
+    }
 
     let cli_no_docker = args.iter().any(|arg| arg == "--no-docker");
     let rebuild = args.iter().any(|arg| arg == "--build" || arg == "build");
@@ -180,7 +184,17 @@ fn run_inner(agent: Agent) -> Result<(), String> {
     ));
     ensure_agent_home(agent, &config.defaults)?;
     let workspace = choose_workspace(&config.workspaces)?.clone();
-    let mount = choose_mount(&workspace)?.clone();
+    let workspace_tools: Vec<String> = workspace
+        .tools
+        .iter()
+        .map(|(tool, version)| format!("{tool}@{version}"))
+        .collect();
+    if mise_install && workspace_tools.is_empty() {
+        return Err(format!(
+            "workspace '{}' has no [workspaces.tools] entries in box.toml",
+            workspace.name,
+        ));
+    }
     let current_selected = workspace.runtime_name.is_some();
     if docker_enabled && current_selected && current_target.is_none() {
         if choose_current_directory_docker_mount()? {
@@ -196,9 +210,14 @@ fn run_inner(agent: Agent) -> Result<(), String> {
     }
 
     let project_name = runtime_project_name(&workspace, docker_enabled);
-    let session = SessionContext {
-        workdir: workspace_container_context(&workspace, &mount),
-        inner_project_name: inner_compose_project_name(&workspace, &mount),
+    let session = if mise_install {
+        None
+    } else {
+        let mount = choose_mount(&workspace)?;
+        Some(SessionContext {
+            workdir: workspace_container_context(&workspace, mount),
+            inner_project_name: inner_compose_project_name(&workspace, mount),
+        })
     };
     if let Some(port_range) = workspace.docker_ports.filter(|_| docker_enabled) {
         println!(
@@ -258,20 +277,36 @@ fn run_inner(agent: Agent) -> Result<(), String> {
         docker_enabled,
         rebuild,
     )?;
-    exec_agent(
-        agent,
-        &runtime_paths.assets,
-        &override_path,
-        &config.defaults,
-        &project_name,
-        &session,
-        docker_enabled,
-    )
+    if !workspace_tools.is_empty() {
+        exec_mise_install(
+            agent,
+            &runtime_paths.assets,
+            &override_path,
+            &config.defaults,
+            &project_name,
+            docker_enabled,
+            &workspace_tools,
+        )?;
+    }
+    if mise_install {
+        Ok(())
+    } else {
+        exec_agent(
+            agent,
+            &runtime_paths.assets,
+            &override_path,
+            &config.defaults,
+            &project_name,
+            session.as_ref().expect("interactive session has a mount"),
+            docker_enabled,
+        )
+    }
 }
 
 fn print_help(agent: Agent) {
     println!("Usage: {} [--no-docker] [--build]", agent_box_name(agent));
     println!("       {} squid-reload", agent_box_name(agent));
+    println!("       {} mise-install", agent_box_name(agent));
     println!("       {} host-forwards-reload", agent_box_name(agent));
     println!("       {} completion <bash|fish>", agent_box_name(agent));
     println!();
@@ -283,6 +318,7 @@ fn print_help(agent: Agent) {
     println!("By default, starts existing images with docker compose up -d.");
     println!("Pass --build or build to rebuild images before opening the agent.");
     println!("Run squid-reload to apply the user proxy allowlist without opening an agent.");
+    println!("Run mise-install to install [workspaces.tools] from box.toml.");
     println!("Set AI_SANDBOX_DIR only to use runtime assets from a development checkout.");
 }
 
@@ -416,6 +452,7 @@ fn current_directory_workspace(
             container_path,
         }],
         docker_ports: docker_enabled.then_some(CURRENT_DIRECTORY_DOCKER_PORTS),
+        tools: Default::default(),
         display_name: Some("Current directory".to_string()),
         runtime_name: Some(format!("current-{:016x}", stable_path_hash(path))),
     }
@@ -893,6 +930,45 @@ fn exec_agent(
     run_command(command)
 }
 
+fn exec_mise_install(
+    agent: Agent,
+    sandbox_dir: &Path,
+    override_path: &Path,
+    defaults: &Defaults,
+    project_name: &str,
+    docker_enabled: bool,
+    tools: &[String],
+) -> Result<(), String> {
+    let mut command = Command::new("docker");
+    command.current_dir(sandbox_dir);
+    command
+        .arg("compose")
+        .arg("--project-name")
+        .arg(project_name);
+    for file in agent.compose_files(docker_enabled) {
+        command.arg("-f").arg(file);
+    }
+    command
+        .arg("-f")
+        .arg(override_path)
+        .arg("exec")
+        .arg("--user")
+        .arg("devops")
+        .arg("-e")
+        .arg("HOME=/home/devops")
+        .arg("-w")
+        .arg("/home/devops");
+    command
+        .arg(agent.service())
+        .arg("mise")
+        .arg("use")
+        .arg("--global")
+        .args(tools);
+    set_agent_home_env(agent, defaults, &mut command);
+    set_runtime_env(agent, project_name, &mut command);
+    run_command(command)
+}
+
 fn set_agent_home_env(agent: Agent, defaults: &Defaults, command: &mut Command) {
     if let Some(path) = agent_home(agent, defaults) {
         command.env(agent.home_env(), path);
@@ -1087,6 +1163,7 @@ mod tests {
                 container_path: None,
             }],
             docker_ports: None,
+            tools: Default::default(),
             display_name: None,
             runtime_name: None,
         };

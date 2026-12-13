@@ -400,6 +400,7 @@ mod tests {
             name: name.to_string(),
             mounts: Vec::new(),
             docker_ports: None,
+            tools: Default::default(),
             display_name: None,
             runtime_name: None,
         }

@@ -1,5 +1,5 @@
 use crate::sanitize_name;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::env;
 use std::fmt;
 use std::fs;
@@ -11,6 +11,7 @@ pub(crate) struct Workspace {
     pub(crate) name: String,
     pub(crate) mounts: Vec<Mount>,
     pub(crate) docker_ports: Option<PortRange>,
+    pub(crate) tools: BTreeMap<String, String>,
     pub(crate) display_name: Option<String>,
     pub(crate) runtime_name: Option<String>,
 }
@@ -95,6 +96,7 @@ fn parse_config(config_path: &Path, contents: &str) -> Result<Config, String> {
         Workspace,
         Mount,
         HostForward,
+        WorkspaceTools,
     }
 
     let mut defaults = Defaults {
@@ -128,6 +130,7 @@ fn parse_config(config_path: &Path, contents: &str) -> Result<Config, String> {
                     name: String::new(),
                     mounts: Vec::new(),
                     docker_ports: None,
+                    tools: BTreeMap::new(),
                     display_name: None,
                     runtime_name: None,
                 });
@@ -149,6 +152,18 @@ fn parse_config(config_path: &Path, contents: &str) -> Result<Config, String> {
                     container_path: None,
                 });
                 section = Section::Mount;
+                continue;
+            }
+            "[workspaces.tools]" => {
+                finish_mount(&mut current_workspace, &mut current_mount)?;
+                if current_workspace.is_none() {
+                    return Err(format!(
+                        "{}:{}: tools defined before workspace",
+                        config_path.display(),
+                        line_number + 1
+                    ));
+                }
+                section = Section::WorkspaceTools;
                 continue;
             }
             "[[host_forwards]]" => {
@@ -199,6 +214,23 @@ fn parse_config(config_path: &Path, contents: &str) -> Result<Config, String> {
                     }
                     _ => return Err(unknown_key(config_path, line_number + 1, key)),
                 }
+            }
+            Section::WorkspaceTools => {
+                let workspace = current_workspace.as_mut().ok_or_else(|| {
+                    format!(
+                        "{}:{}: tools key outside workspace section",
+                        config_path.display(),
+                        line_number + 1
+                    )
+                })?;
+                if key.is_empty() || value.is_empty() {
+                    return Err(format!(
+                        "{}:{}: tool name and version must not be empty",
+                        config_path.display(),
+                        line_number + 1
+                    ));
+                }
+                workspace.tools.insert(key.to_string(), value);
             }
             Section::Mount => {
                 let mount = current_mount.as_mut().ok_or_else(|| {
@@ -507,6 +539,33 @@ host = "/workspace/api"
                 start: 18000,
                 end: 18099
             })
+        );
+    }
+
+    #[test]
+    fn parses_workspace_tools() {
+        let contents = r#"
+[[workspaces]]
+name = "tools"
+
+[workspaces.tools]
+rust = "1.85.0"
+node = "22.14.0"
+
+[[workspaces.mounts]]
+name = "source"
+host = "/workspace/source"
+"#;
+
+        let config = parse_config(Path::new("box.toml"), contents).unwrap();
+
+        assert_eq!(
+            config.workspaces[0].tools.get("rust"),
+            Some(&"1.85.0".to_string())
+        );
+        assert_eq!(
+            config.workspaces[0].tools.get("node"),
+            Some(&"22.14.0".to_string())
         );
     }
 
