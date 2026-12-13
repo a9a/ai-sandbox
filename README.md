@@ -255,12 +255,14 @@ args = ["-y", "@example/mcp-server"]
 ```
 
 Each server uses exactly one transport: `url` for HTTP or `command` with
-optional `args` for stdio. The launcher writes `.codex/config.toml` for Codex
-or `.mcp.json` for Claude in the selected project. If that file exists and
-differs, choose to keep it (workspace MCPs are skipped for that launch), replace
-it after creating a backup, or cancel. Codex project config may contain other
-settings, so replacement backs up the whole file. Add generated project files
-to the project's `.gitignore` if they should remain local.
+optional `args` for stdio. The launcher merges these entries into
+`.codex/config.toml` for Codex or `.mcp.json` for Claude in the selected
+project, preserving unrelated project settings. If the merge would add or
+change an MCP entry, choose to apply the merge (the existing file is backed
+up), keep the existing file, or cancel. Keeping the existing file skips all
+workspace MCP changes for that launch. Add generated project config files and
+`.agent-box-backup` files to the project's `.gitignore` if they should remain
+local.
 
 `just` and `make` are development-only helpers:
 

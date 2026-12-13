@@ -180,7 +180,11 @@ fn parse_config(config_path: &Path, contents: &str) -> Result<Config, String> {
             "[[workspaces.mcp_servers]]" => {
                 finish_mount(&mut current_workspace, &mut current_mount)?;
                 let workspace = current_workspace.as_mut().ok_or_else(|| {
-                    format!("{}:{}: MCP server defined before workspace", config_path.display(), line_number + 1)
+                    format!(
+                        "{}:{}: MCP server defined before workspace",
+                        config_path.display(),
+                        line_number + 1
+                    )
                 })?;
                 workspace.mcp_servers.push(McpServer::default());
                 section = Section::WorkspaceMcpServer(workspace.mcp_servers.len() - 1);
@@ -261,7 +265,9 @@ fn parse_config(config_path: &Path, contents: &str) -> Result<Config, String> {
                     "name" => server.name = value,
                     "command" => server.command = Some(value),
                     "url" => server.url = Some(value),
-                    "args" => server.args = parse_string_array(config_path, line_number + 1, &value)?,
+                    "args" => {
+                        server.args = parse_string_array(config_path, line_number + 1, &value)?
+                    }
                     _ => return Err(unknown_key(config_path, line_number + 1, key)),
                 }
             }
@@ -403,8 +409,14 @@ fn validate_config(config_path: &Path, workspaces: &[Workspace]) -> Result<(), S
             if server.name.trim().is_empty()
                 || !mcp_names.insert(server.name.as_str())
                 || (server.command.is_some() == server.url.is_some())
-                || server.command.as_deref().is_some_and(|command| command.trim().is_empty())
-                || server.url.as_deref().is_some_and(|url| !url.starts_with("http://") && !url.starts_with("https://"))
+                || server
+                    .command
+                    .as_deref()
+                    .is_some_and(|command| command.trim().is_empty())
+                || server
+                    .url
+                    .as_deref()
+                    .is_some_and(|url| !url.starts_with("http://") && !url.starts_with("https://"))
                 || (server.url.is_some() && !server.args.is_empty())
             {
                 return Err(format!(
@@ -470,10 +482,18 @@ fn parse_value(value: &str) -> String {
         .to_string()
 }
 
-fn parse_string_array(config_path: &Path, line_number: usize, value: &str) -> Result<Vec<String>, String> {
+fn parse_string_array(
+    config_path: &Path,
+    line_number: usize,
+    value: &str,
+) -> Result<Vec<String>, String> {
     let value = value.trim();
     if !value.starts_with('[') || !value.ends_with(']') {
-        return Err(format!("{}:{}: expected an array of quoted strings", config_path.display(), line_number));
+        return Err(format!(
+            "{}:{}: expected an array of quoted strings",
+            config_path.display(),
+            line_number
+        ));
     }
     let inner = &value[1..value.len() - 1];
     let mut result = Vec::new();
@@ -481,28 +501,56 @@ fn parse_string_array(config_path: &Path, line_number: usize, value: &str) -> Re
     let mut quoted = false;
     let mut escaped = false;
     for (index, ch) in inner.char_indices() {
-        if escaped { escaped = false; continue; }
-        if quoted && ch == '\\' { escaped = true; continue; }
-        if ch == '"' { quoted = !quoted; continue; }
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if quoted && ch == '\\' {
+            escaped = true;
+            continue;
+        }
+        if ch == '"' {
+            quoted = !quoted;
+            continue;
+        }
         if ch == ',' && !quoted {
             push_string_array_item(config_path, line_number, &inner[start..index], &mut result)?;
             start = index + ch.len_utf8();
         }
     }
     if quoted || escaped {
-        return Err(format!("{}:{}: unterminated string in MCP args", config_path.display(), line_number));
+        return Err(format!(
+            "{}:{}: unterminated string in MCP args",
+            config_path.display(),
+            line_number
+        ));
     }
     push_string_array_item(config_path, line_number, &inner[start..], &mut result)?;
     Ok(result)
 }
 
-fn push_string_array_item(config_path: &Path, line_number: usize, value: &str, output: &mut Vec<String>) -> Result<(), String> {
+fn push_string_array_item(
+    config_path: &Path,
+    line_number: usize,
+    value: &str,
+    output: &mut Vec<String>,
+) -> Result<(), String> {
     let value = value.trim();
-    if value.is_empty() { return Ok(()); }
-    if !value.starts_with('"') || !value.ends_with('"') {
-        return Err(format!("{}:{}: MCP args must be quoted strings", config_path.display(), line_number));
+    if value.is_empty() {
+        return Ok(());
     }
-    output.push(value[1..value.len() - 1].replace("\\\"", "\"").replace("\\\\", "\\"));
+    if !value.starts_with('"') || !value.ends_with('"') {
+        return Err(format!(
+            "{}:{}: MCP args must be quoted strings",
+            config_path.display(),
+            line_number
+        ));
+    }
+    output.push(
+        value[1..value.len() - 1]
+            .replace("\\\"", "\"")
+            .replace("\\\\", "\\"),
+    );
     Ok(())
 }
 
@@ -678,7 +726,10 @@ host = "/workspace/source"
         assert_eq!(servers.len(), 2);
         assert_eq!(servers[0].name, "local-helper");
         assert_eq!(servers[0].command.as_deref(), Some("npx"));
-        assert_eq!(servers[0].args, vec!["-y".to_string(), "@example/mcp-server".to_string()]);
+        assert_eq!(
+            servers[0].args,
+            vec!["-y".to_string(), "@example/mcp-server".to_string()]
+        );
         assert_eq!(servers[1].url.as_deref(), Some("https://example.com/mcp"));
     }
 
