@@ -101,6 +101,21 @@ fi
 
 compose build "$AGENT_SERVICE"
 
+compose run --rm "$AGENT_SERVICE" sh -lc '
+  set -eu
+  rg --version
+  fd --version
+  jq --version
+  yq --version
+  ast-grep --version
+  uv --version
+  uvx --version
+  shellcheck --version
+  shfmt --version
+  python3 --version
+  printf "replicas: 3\\n" | yq -e ".replicas == 3"
+'
+
 if [[ "$AGENT_KIND" == "claude" ]]; then
   compose run --rm \
     --volume "$ROOT_DIR/instructions/docker-ports.md:/home/devops/.claude/CLAUDE.md:ro" \
