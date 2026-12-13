@@ -71,6 +71,7 @@
         "DOCKER_CLI_IMAGE=(?<depName>[\\w./-]+):(?<currentValue>[^@\\s]+)(?:@(?<currentDigest>sha256:[a-f0-9]+))?",
         "DOCKER_DIND_IMAGE=(?<depName>[\\w./-]+):(?<currentValue>[^@\\s]+)(?:@(?<currentDigest>sha256:[a-f0-9]+))?",
         "ARG AGENT_NODE_IMAGE=(?<depName>[\\w./-]+):(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[a-f0-9]+)",
+        "ARG HELM_IMAGE=(?<depName>[\\w./-]+):(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[a-f0-9]+)",
         "ARG YQ_IMAGE=(?<depName>[\\w./-]+):(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[a-f0-9]+)",
         "ARG UV_IMAGE=(?<depName>[\\w./-]+):(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[a-f0-9]+)",
         "ARG DOCKER_CLI_IMAGE=(?<depName>[\\w./-]+):(?<currentValue>[^@\\s]+)(?:@(?<currentDigest>sha256:[a-f0-9]+))?"
@@ -103,19 +104,6 @@
       ],
       "depNameTemplate": "@openai/codex",
       "datasourceTemplate": "npm"
-    },
-    {
-      "customType": "regex",
-      "managerFilePatterns": [
-        "/(^|/)\\.env$/",
-        "/(^|/)Dockerfile\\.agent$/"
-      ],
-      "matchStrings": [
-        "HELM_VERSION=(?<currentValue>v?[^\\s]+)",
-        "ARG HELM_VERSION=(?<currentValue>v?[^\\s]+)"
-      ],
-      "depNameTemplate": "helm/helm",
-      "datasourceTemplate": "github-releases"
     }
   ]
 }

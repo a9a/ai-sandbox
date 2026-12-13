@@ -61,7 +61,6 @@ services:
       target: claude-docker
       args:
         DOCKER_CLI_IMAGE: ${DOCKER_CLI_IMAGE:-docker:27-cli}
-        HELM_VERSION: ${HELM_VERSION:-v3.18.4}
     image: ${CLAUDE_DOCKER_IMAGE_NAME:-ai-sandbox-claude-agent-docker:local}
     environment:
       DOCKER_HOST: unix:///run/user/1000/docker.sock
@@ -75,7 +74,6 @@ services:
       target: codex-docker
       args:
         DOCKER_CLI_IMAGE: ${DOCKER_CLI_IMAGE:-docker:27-cli}
-        HELM_VERSION: ${HELM_VERSION:-v3.18.4}
     image: ${CODEX_DOCKER_IMAGE_NAME:-ai-sandbox-codex-agent-docker:local}
     environment:
       DOCKER_HOST: unix:///run/user/1000/docker.sock
