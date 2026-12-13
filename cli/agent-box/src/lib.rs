@@ -1,7 +1,7 @@
 mod compose;
 mod config;
-mod runtime;
 mod relay;
+mod runtime;
 
 use compose::{
     runtime_project_name, workspace_container_context, write_compose_override,
@@ -126,7 +126,10 @@ fn run_inner(agent: Agent) -> Result<(), String> {
     }
     if args.first().map(String::as_str) == Some("host-forwards-reload") {
         if args.len() != 1 {
-            return Err(format!("usage: {} host-forwards-reload", agent_box_name(agent)));
+            return Err(format!(
+                "usage: {} host-forwards-reload",
+                agent_box_name(agent)
+            ));
         }
         return reload_host_forwards();
     }
@@ -134,7 +137,12 @@ fn run_inner(agent: Agent) -> Result<(), String> {
         let script = match args.as_slice() {
             [_, shell] if shell == "bash" => include_str!("../completion.bash"),
             [_, shell] if shell == "fish" => include_str!("../completion.fish"),
-            _ => return Err(format!("usage: {} completion <bash|fish>", agent_box_name(agent))),
+            _ => {
+                return Err(format!(
+                    "usage: {} completion <bash|fish>",
+                    agent_box_name(agent)
+                ))
+            }
         };
         print!("{script}");
         return Ok(());
