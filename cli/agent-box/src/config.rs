@@ -4,6 +4,7 @@ use std::env;
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::net::SocketAddr;
 
 #[derive(Clone)]
 pub(crate) struct Workspace {
@@ -53,6 +54,20 @@ pub(crate) struct Defaults {
 pub(crate) struct Config {
     pub(crate) defaults: Defaults,
     pub(crate) workspaces: Vec<Workspace>,
+    pub(crate) host_forwards: Vec<HostForward>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct HostForward {
+    pub(crate) name: String,
+    pub(crate) agent_port: u16,
+    pub(crate) target: SocketAddr,
+}
+
+impl HostForward {
+    pub(crate) fn host_port(&self) -> u16 {
+        29000 + (self.agent_port - 19000)
+    }
 }
 
 pub(crate) fn load_config() -> Result<Config, String> {
@@ -79,6 +94,7 @@ fn parse_config(config_path: &Path, contents: &str) -> Result<Config, String> {
         Defaults,
         Workspace,
         Mount,
+        HostForward,
     }
 
     let mut defaults = Defaults {
@@ -87,6 +103,7 @@ fn parse_config(config_path: &Path, contents: &str) -> Result<Config, String> {
         docker: true,
     };
     let mut workspaces = Vec::new();
+    let mut host_forwards = Vec::new();
     let mut current_workspace: Option<Workspace> = None;
     let mut current_mount: Option<Mount> = None;
     let mut section = Section::None;
@@ -132,6 +149,17 @@ fn parse_config(config_path: &Path, contents: &str) -> Result<Config, String> {
                     container_path: None,
                 });
                 section = Section::Mount;
+                continue;
+            }
+            "[[host_forwards]]" => {
+                finish_mount(&mut current_workspace, &mut current_mount)?;
+                finish_workspace(&mut workspaces, &mut current_workspace);
+                host_forwards.push(HostForward {
+                    name: String::new(),
+                    agent_port: 0,
+                    target: "127.0.0.1:0".parse().unwrap(),
+                });
+                section = Section::HostForward;
                 continue;
             }
             _ => {}
@@ -186,6 +214,15 @@ fn parse_config(config_path: &Path, contents: &str) -> Result<Config, String> {
                     _ => return Err(unknown_key(config_path, line_number + 1, key)),
                 }
             }
+            Section::HostForward => {
+                let forward = host_forwards.last_mut().expect("host forward section exists");
+                match key {
+                    "name" => forward.name = value,
+                    "agent_port" => forward.agent_port = parse_port(config_path, line_number + 1, &value)?,
+                    "target" => forward.target = value.parse().map_err(|_| format!("{}:{}: target must be an IP:port such as 10.0.1.96:22", config_path.display(), line_number + 1))?,
+                    _ => return Err(unknown_key(config_path, line_number + 1, key)),
+                }
+            }
             Section::None => {
                 return Err(format!(
                     "{}:{}: key outside a section",
@@ -199,11 +236,30 @@ fn parse_config(config_path: &Path, contents: &str) -> Result<Config, String> {
     finish_mount(&mut current_workspace, &mut current_mount)?;
     finish_workspace(&mut workspaces, &mut current_workspace);
     validate_config(config_path, &workspaces)?;
+    validate_host_forwards(config_path, &host_forwards)?;
 
     Ok(Config {
         defaults,
         workspaces,
+        host_forwards,
     })
+}
+
+fn parse_port(config_path: &Path, line_number: usize, value: &str) -> Result<u16, String> {
+    value.parse().ok().filter(|port: &u16| *port > 0).ok_or_else(|| format!("{}:{}: invalid port '{}'", config_path.display(), line_number, value))
+}
+
+fn validate_host_forwards(config_path: &Path, forwards: &[HostForward]) -> Result<(), String> {
+    let mut ports = HashMap::new();
+    for forward in forwards {
+        if forward.name.is_empty() || !(19000..=19099).contains(&forward.agent_port) || forward.target.port() == 0 {
+            return Err(format!("{}: host forward requires name, agent_port in 19000-19099, and target IP:port", config_path.display()));
+        }
+        if let Some(existing) = ports.insert(forward.agent_port, &forward.name) {
+            return Err(format!("{}: host forwards '{}' and '{}' use agent_port {}", config_path.display(), existing, forward.name, forward.agent_port));
+        }
+    }
+    Ok(())
 }
 
 fn validate_config(config_path: &Path, workspaces: &[Workspace]) -> Result<(), String> {

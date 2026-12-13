@@ -1,10 +1,11 @@
 mod compose;
 mod config;
 mod runtime;
+mod relay;
 
 use compose::{
     runtime_project_name, workspace_container_context, write_compose_override,
-    write_forwarder_override, write_proxy_override, write_shared_dind_override,
+    write_forwarder_override, write_host_forwarder_override, write_proxy_override, write_shared_dind_override,
 };
 use config::{
     load_config, user_allowlist_path, Defaults, Mount, Workspace, CURRENT_DIRECTORY_DOCKER_PORTS,
@@ -18,6 +19,8 @@ use std::io::ErrorKind;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::thread;
+use std::time::Duration;
 
 #[derive(Clone, Copy)]
 pub enum Agent {
@@ -116,6 +119,25 @@ pub fn run(agent: Agent) -> i32 {
 
 fn run_inner(agent: Agent) -> Result<(), String> {
     let args: Vec<String> = env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("__host-forward-daemon") {
+        let config = load_config()?;
+        return relay::serve(&config.host_forwards);
+    }
+    if args.first().map(String::as_str) == Some("host-forwards-reload") {
+        if args.len() != 1 {
+            return Err(format!("usage: {} host-forwards-reload", agent_box_name(agent)));
+        }
+        return reload_host_forwards();
+    }
+    if args.first().map(String::as_str) == Some("completion") {
+        let script = match args.as_slice() {
+            [_, shell] if shell == "bash" => include_str!("../completion.bash"),
+            [_, shell] if shell == "fish" => include_str!("../completion.fish"),
+            _ => return Err(format!("usage: {} completion <bash|fish>", agent_box_name(agent))),
+        };
+        print!("{script}");
+        return Ok(());
+    }
     if args.iter().any(|arg| arg == "-h" || arg == "--help") {
         print_help(agent);
         return Ok(());
@@ -128,13 +150,14 @@ fn run_inner(agent: Agent) -> Result<(), String> {
     }
 
     let cli_no_docker = args.iter().any(|arg| arg == "--no-docker");
-    let rebuild = args.iter().any(|arg| arg == "--build");
+    let rebuild = args.iter().any(|arg| arg == "--build" || arg == "build");
     let launch_dir = env::current_dir()
         .map_err(|error| format!("cannot determine current directory: {error}"))?
         .canonicalize()
         .map_err(|error| format!("cannot resolve current directory: {error}"))?;
     let runtime_paths = runtime::prepare()?;
     let mut config = load_config()?;
+    ensure_host_relay(&runtime_paths.generated, &config.host_forwards)?;
     let configured_workspaces = config.workspaces.clone();
     let mut dynamic_mounts = load_dynamic_dind_mounts(&runtime_paths.generated)?;
     let dynamic_workspaces = dynamic_dind_workspaces(&dynamic_mounts);
@@ -181,9 +204,12 @@ fn run_inner(agent: Agent) -> Result<(), String> {
         &config.defaults,
         &workspace,
         docker_enabled,
+        &config.host_forwards,
     )?;
     let forwarder_override =
         write_forwarder_override(&runtime_paths.generated, &config.workspaces)?;
+    let host_forwarder_override =
+        write_host_forwarder_override(&runtime_paths.generated, &config.host_forwards)?;
     let proxy_override = write_proxy_override(
         &runtime_paths.generated,
         &runtime_paths.assets.join("proxy/allowed-domains.txt"),
@@ -210,6 +236,7 @@ fn run_inner(agent: Agent) -> Result<(), String> {
         &runtime_paths.assets,
         &proxy_override,
         forwarder_override.as_deref(),
+        host_forwarder_override.as_deref(),
         dind_override.as_deref(),
         rebuild,
     )?;
@@ -236,6 +263,8 @@ fn run_inner(agent: Agent) -> Result<(), String> {
 fn print_help(agent: Agent) {
     println!("Usage: {} [--no-docker] [--build]", agent_box_name(agent));
     println!("       {} squid-reload", agent_box_name(agent));
+    println!("       {} host-forwards-reload", agent_box_name(agent));
+    println!("       {} completion <bash|fish>", agent_box_name(agent));
     println!();
     println!("Reads workspace definitions from ~/.config/ai-sandbox/box.toml by default.");
     println!("The current directory is always available as the last workspace option.");
@@ -243,9 +272,77 @@ fn print_help(agent: Agent) {
     println!("Docker-enabled sessions share one rootless Docker daemon.");
     println!("Unregistered current directories can use Docker with or without bind mounts.");
     println!("By default, starts existing images with docker compose up -d.");
-    println!("Pass --build to rebuild images before opening the agent.");
+    println!("Pass --build or build to rebuild images before opening the agent.");
     println!("Run squid-reload to apply the user proxy allowlist without opening an agent.");
     println!("Set AI_SANDBOX_DIR only to use runtime assets from a development checkout.");
+}
+
+fn relay_pid_path(output_dir: &Path) -> PathBuf {
+    output_dir.join("host-forward-relay.pid")
+}
+
+fn ensure_host_relay(output_dir: &Path, forwards: &[config::HostForward]) -> Result<(), String> {
+    let pid_path = relay_pid_path(output_dir);
+    if forwards.is_empty() {
+        stop_host_relay(&pid_path)?;
+        return Ok(());
+    }
+    if let Ok(value) = fs::read_to_string(&pid_path) {
+        if let Ok(pid) = value.trim().parse::<u32>() {
+            if pid_is_running(pid) {
+                return Ok(());
+            }
+        }
+    }
+    let executable = env::current_exe().map_err(|error| error.to_string())?;
+    let child = Command::new(executable)
+        .arg("__host-forward-daemon")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|error| format!("cannot start host forward relay: {error}"))?;
+    fs::write(&pid_path, format!("{}\n", child.id())).map_err(|error| error.to_string())?;
+    thread::sleep(Duration::from_millis(100));
+    if !pid_is_running(child.id()) {
+        return Err("host forward relay exited during startup; check whether its local ports are already in use".to_string());
+    }
+    Ok(())
+}
+
+fn stop_host_relay(pid_path: &Path) -> Result<(), String> {
+    let Ok(value) = fs::read_to_string(pid_path) else { return Ok(()) };
+    let Ok(pid) = value.trim().parse::<u32>() else { return Ok(()) };
+    if pid_is_running(pid) {
+        let status = Command::new("kill").arg("-TERM").arg(pid.to_string()).status().map_err(|error| error.to_string())?;
+        if !status.success() { return Err(format!("cannot stop host forward relay process {pid}")); }
+        for _ in 0..20 {
+            if !pid_is_running(pid) {
+                break;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        if pid_is_running(pid) {
+            return Err(format!("host forward relay process {pid} did not stop"));
+        }
+    }
+    let _ = fs::remove_file(pid_path);
+    Ok(())
+}
+
+fn pid_is_running(pid: u32) -> bool {
+    Command::new("kill").arg("-0").arg(pid.to_string()).status().map(|status| status.success()).unwrap_or(false)
+}
+
+fn reload_host_forwards() -> Result<(), String> {
+    let runtime_paths = runtime::prepare()?;
+    let config = load_config()?;
+    let pid_path = relay_pid_path(&runtime_paths.generated);
+    stop_host_relay(&pid_path)?;
+    ensure_host_relay(&runtime_paths.generated, &config.host_forwards)?;
+    let proxy_override = write_proxy_override(&runtime_paths.generated, &runtime_paths.assets.join("proxy/allowed-domains.txt"), &user_allowlist_path()?)?;
+    let override_path = write_host_forwarder_override(&runtime_paths.generated, &config.host_forwards)?;
+    run_command(host_forwarder_reload_command(&runtime_paths.assets, &proxy_override, override_path.as_deref()))
 }
 
 fn reload_proxy() -> Result<(), String> {
@@ -435,11 +532,15 @@ fn start_shared_services(
     sandbox_dir: &Path,
     proxy_override: &Path,
     forwarder_override: Option<&Path>,
+    host_forwarder_override: Option<&Path>,
     dind_override: Option<&Path>,
     rebuild: bool,
 ) -> Result<(), String> {
     if forwarder_override.is_none() {
         run_command(remove_shared_forwarder_command(sandbox_dir))?;
+    }
+    if host_forwarder_override.is_none() {
+        run_command(remove_host_forwarder_command(sandbox_dir))?;
     }
     if dind_override.is_some() {
         ensure_shared_dind_volume("ai-sandbox-dind-data")?;
@@ -449,6 +550,7 @@ fn start_shared_services(
         sandbox_dir,
         proxy_override,
         forwarder_override,
+        host_forwarder_override,
         dind_override,
         rebuild,
     ))
@@ -475,6 +577,7 @@ fn shared_services_command(
     sandbox_dir: &Path,
     proxy_override: &Path,
     forwarder_override: Option<&Path>,
+    host_forwarder_override: Option<&Path>,
     dind_override: Option<&Path>,
     rebuild: bool,
 ) -> Command {
@@ -505,6 +608,9 @@ fn shared_services_command(
             .arg("--profile")
             .arg("ports");
     }
+    if let Some(override_path) = host_forwarder_override {
+        command.arg("-f").arg(override_path);
+    }
     command.arg("up").arg("-d").arg("--wait");
     if rebuild {
         command.arg("--build");
@@ -515,6 +621,40 @@ fn shared_services_command(
     }
     if forwarder_override.is_some() {
         command.arg("host-dind-forwarder");
+    }
+    if host_forwarder_override.is_some() {
+        command.arg("host-ssh-forwarder");
+    }
+    command
+}
+
+fn remove_host_forwarder_command(sandbox_dir: &Path) -> Command {
+    let mut command = Command::new("docker");
+    command.env("COMPOSE_IGNORE_ORPHANS", "true");
+    command.current_dir(sandbox_dir).arg("compose").arg("--project-name").arg("ai-sandbox").arg("-f").arg("docker-compose.yml").arg("rm").arg("-sf").arg("host-ssh-forwarder");
+    command
+}
+
+fn host_forwarder_reload_command(
+    sandbox_dir: &Path,
+    proxy_override: &Path,
+    host_forwarder_override: Option<&Path>,
+) -> Command {
+    let mut command = Command::new("docker");
+    command.env("COMPOSE_IGNORE_ORPHANS", "true");
+    command
+        .current_dir(sandbox_dir)
+        .arg("compose")
+        .arg("--project-name")
+        .arg("ai-sandbox")
+        .arg("-f")
+        .arg("docker-compose.yml")
+        .arg("-f")
+        .arg(proxy_override);
+    if let Some(override_path) = host_forwarder_override {
+        command.arg("-f").arg(override_path).arg("up").arg("-d").arg("--wait").arg("--force-recreate").arg("host-ssh-forwarder");
+    } else {
+        command.arg("rm").arg("-sf").arg("host-ssh-forwarder");
     }
     command
 }
@@ -772,12 +912,12 @@ mod tests {
     fn rebuild_flag_is_forwarded_to_shared_services() {
         let proxy_override = Path::new("/tmp/proxy.yml");
         let rebuild_args =
-            shared_services_command(Path::new("/sandbox"), proxy_override, None, None, true)
+            shared_services_command(Path::new("/sandbox"), proxy_override, None, None, None, true)
                 .get_args()
                 .map(|argument| argument.to_string_lossy().into_owned())
                 .collect::<Vec<_>>();
         let reuse_args =
-            shared_services_command(Path::new("/sandbox"), proxy_override, None, None, false)
+            shared_services_command(Path::new("/sandbox"), proxy_override, None, None, None, false)
                 .get_args()
                 .map(|argument| argument.to_string_lossy().into_owned())
                 .collect::<Vec<_>>();
@@ -809,6 +949,7 @@ mod tests {
             Path::new("/tmp/proxy.yml"),
             Some(Path::new("/tmp/forwarder.yml")),
             None,
+            None,
             false,
         )
         .get_args()
@@ -829,6 +970,7 @@ mod tests {
         let args = shared_services_command(
             Path::new("/sandbox"),
             Path::new("/tmp/proxy.yml"),
+            None,
             None,
             Some(Path::new("/tmp/shared-dind.yml")),
             false,

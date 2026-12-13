@@ -1,4 +1,4 @@
-use crate::config::{Defaults, Mount, PortRange, Workspace};
+use crate::config::{Defaults, HostForward, Mount, PortRange, Workspace};
 use crate::{agent_home, sanitize_name, Agent};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -10,6 +10,7 @@ pub(crate) fn write_compose_override(
     defaults: &Defaults,
     workspace: &Workspace,
     docker_enabled: bool,
+    host_forwards: &[HostForward],
 ) -> Result<PathBuf, String> {
     fs::create_dir_all(output_dir).map_err(|error| error.to_string())?;
 
@@ -25,6 +26,7 @@ pub(crate) fn write_compose_override(
         defaults,
         workspace,
         docker_enabled,
+        host_forwards,
     )?;
 
     let mut contents = String::from("services:\n");
@@ -146,6 +148,40 @@ pub(crate) fn write_forwarder_override(
     Ok(Some(override_path))
 }
 
+pub(crate) fn write_host_forwarder_override(
+    output_dir: &Path,
+    forwards: &[HostForward],
+) -> Result<Option<PathBuf>, String> {
+    if forwards.is_empty() {
+        return Ok(None);
+    }
+    fs::create_dir_all(output_dir).map_err(|error| error.to_string())?;
+    let config = render_host_forwarder_config(forwards);
+    let hash = stable_hash(&config);
+    let config_path = output_dir.join(format!("host-forwarder-{hash:016x}.cfg"));
+    fs::write(&config_path, config).map_err(|error| error.to_string())?;
+    let output_path = output_dir.join("host-ssh-forwarder.yml");
+    let contents = format!(
+        "services:\n  host-ssh-forwarder:\n    volumes:\n      - type: bind\n        source: {}\n        target: /usr/local/etc/haproxy/host-ssh-forwarder.cfg\n        read_only: true\n    labels:\n      ai-sandbox.host-forwarder-config: \"{hash:016x}\"\n",
+        yaml_path(&config_path)
+    );
+    fs::write(&output_path, contents).map_err(|error| error.to_string())?;
+    Ok(Some(output_path))
+}
+
+fn render_host_forwarder_config(forwards: &[HostForward]) -> String {
+    let mut contents = String::from("global\n  maxconn 64\n\ndefaults\n  mode tcp\n  timeout connect 10s\n  timeout client 1h\n  timeout server 1h\n");
+    for forward in forwards {
+        let name = sanitize_name(&forward.name).to_ascii_lowercase();
+        contents.push_str(&format!(
+            "\nfrontend {name}\n  bind :{}\n  default_backend {name}_backend\n\nbackend {name}_backend\n  server host host.docker.internal:{}\n",
+            forward.agent_port,
+            forward.host_port(),
+        ));
+    }
+    contents
+}
+
 fn render_forwarder_override(
     workspaces: &[(&Workspace, PortRange)],
     haproxy_path: &Path,
@@ -229,6 +265,7 @@ fn write_runtime_instructions(
     defaults: &Defaults,
     workspace: &Workspace,
     docker_enabled: bool,
+    host_forwards: &[HostForward],
 ) -> Result<PathBuf, String> {
     let instruction_dir = output_dir.join("instructions");
     fs::create_dir_all(&instruction_dir).map_err(|error| error.to_string())?;
@@ -257,10 +294,21 @@ fn write_runtime_instructions(
                 .map_err(|error| format!("cannot read {}: {error}", path.display()))
         })
         .transpose()?;
+    let host_forward_template = if host_forwards.is_empty() {
+        None
+    } else {
+        Some(
+            fs::read_to_string(sandbox_dir.join("instructions").join("host-forwards.md"))
+                .map_err(|error| error.to_string())?,
+        )
+    };
     let contents = combined_runtime_instructions(
         &existing_instructions,
         &proxy_template,
         docker_template.as_deref().zip(port_range),
+        host_forward_template
+            .as_deref()
+            .map(|template| (template, host_forwards)),
     );
     fs::write(&instruction_path, contents).map_err(|error| error.to_string())?;
     Ok(instruction_path)
@@ -270,6 +318,7 @@ fn combined_runtime_instructions(
     existing: &str,
     proxy_template: &str,
     docker_template: Option<(&str, PortRange)>,
+    host_forward_template: Option<(&str, &[HostForward])>,
 ) -> String {
     let mut contents = existing.trim_end().to_string();
     append_instruction_section(&mut contents, proxy_template);
@@ -279,8 +328,22 @@ fn combined_runtime_instructions(
             .replace("{{example_port}}", &port_range.start.to_string());
         append_instruction_section(&mut contents, &rendered);
     }
+    if let Some((template, host_forwards)) = host_forward_template {
+        append_instruction_section(&mut contents, &host_forward_instructions(template, host_forwards));
+    }
     contents.push('\n');
     contents
+}
+
+fn host_forward_instructions(template: &str, forwards: &[HostForward]) -> String {
+    let mut mappings = String::new();
+    for forward in forwards {
+        mappings.push_str(&format!(
+            "- `{}` → `host-ssh-forwarder:{}` ({})\n",
+            forward.target, forward.agent_port, forward.name
+        ));
+    }
+    template.replace("{{host_forwards}}", mappings.trim_end())
 }
 
 fn append_instruction_section(contents: &mut String, section: &str) {
@@ -504,6 +567,7 @@ mod tests {
                     end: 18099,
                 },
             )),
+            None,
         );
 
         assert!(instructions.starts_with("# Existing instructions"));
@@ -517,6 +581,7 @@ mod tests {
         let instructions = combined_runtime_instructions(
             "",
             "Run the agent-box launcher with `squid-reload`.",
+            None,
             None,
         );
 

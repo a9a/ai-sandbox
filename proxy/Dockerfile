@@ -14,6 +14,7 @@ RUN mkdir -p /var/log/squid \
 COPY squid.conf /etc/squid/squid.conf
 COPY allowed-domains.txt /etc/squid/allowed-domains.txt
 COPY start-squid.sh /usr/local/bin/start-squid.sh
+COPY host-ssh-forwarder.cfg /usr/local/etc/haproxy/host-ssh-forwarder.cfg
 RUN chmod +x /usr/local/bin/start-squid.sh
 
 EXPOSE 3128

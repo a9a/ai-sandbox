@@ -66,6 +66,33 @@ services:
       - no-new-privileges:true
     restart: unless-stopped
 
+  # Bridges only the agent SSH endpoint to the host-managed tunnel.  Agents
+  # remain on the internal network and cannot connect to host services directly.
+  host-ssh-forwarder:
+    build:
+      context: ./proxy
+      dockerfile: Dockerfile
+    image: ${PROXY_IMAGE_NAME:-ai-sandbox-proxy}
+    container_name: ai-sandbox-host-ssh-forwarder
+    command: ["haproxy", "-W", "-db", "-f", "/usr/local/etc/haproxy/host-ssh-forwarder.cfg"]
+    depends_on:
+      proxy:
+        condition: service_healthy
+    networks:
+      - agent_net
+      - ingress_net
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    read_only: true
+    tmpfs:
+      - /run
+    user: proxy
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
   claude-agent:
     <<: *agent-common
     profiles: ["claude"]

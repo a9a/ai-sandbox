@@ -88,6 +88,22 @@ install -m 755 cli/agent-box/target/release/codex-box "$HOME/.local/bin/codex-bo
 
 The same binaries work on Linux and macOS when built for the target platform. Ensure `$HOME/.local/bin` is in `PATH`; no repository checkout or `just` installation is required at runtime. Docker with Compose v2 must be available on the host.
 
+For Bash completion of both launchers, add this line to `~/.bashrc` (or the Bash startup file used on your system), then start a new shell or source that file:
+
+```bash
+eval "$(claude-box completion bash)"
+```
+
+For example, Tab completes `claude-box bu` to `build` and `claude-box squi` to `squid-reload`. `build` is an alias for `--build` and opens the agent after rebuilding the images.
+
+For Fish, add this line to `~/.config/fish/config.fish` and restart Fish or source the file:
+
+```fish
+claude-box completion fish | source
+```
+
+This enables completion for both launchers.
+
 ## Configure Workspaces
 
 Create the default user configuration:
@@ -122,6 +138,23 @@ The launcher reads workspace settings from `~/.config/ai-sandbox/box.toml`. Conf
 [defaults]
 docker = true
 ```
+
+## Host TCP Forwards
+
+To give agents access to a specific TCP service reachable only from the host
+(for example over a VPN), define an explicit forward in `box.toml`:
+
+```toml
+[[host_forwards]]
+name = "internal-ssh"
+agent_port = 19000
+target = "10.0.1.96:22"
+```
+
+The agent connects to `host-ssh-forwarder:19000`. The launcher starts a
+loopback-only relay on the host and the dedicated forwarder container carries
+traffic only to this configured target. `agent_port` must be in `19000-19099`
+and must be unique. This is TCP-only; it does not provide ICMP or UDP access.
 
 Run a launcher from any project directory:
 

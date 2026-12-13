@@ -35,6 +35,10 @@ const ASSETS: &[Asset] = &[
         contents: include_bytes!("../../../instructions/proxy-allowlist.md"),
     },
     Asset {
+        path: "instructions/host-forwards.md",
+        contents: include_bytes!("../../../instructions/host-forwards.md"),
+    },
+    Asset {
         path: "proxy/Dockerfile",
         contents: include_bytes!("../../../proxy/Dockerfile"),
     },
@@ -49,6 +53,10 @@ const ASSETS: &[Asset] = &[
     Asset {
         path: "proxy/start-squid.sh",
         contents: include_bytes!("../../../proxy/start-squid.sh"),
+    },
+    Asset {
+        path: "proxy/host-ssh-forwarder.cfg",
+        contents: include_bytes!("../../../proxy/host-ssh-forwarder.cfg"),
     },
     Asset {
         path: "scripts/agent-entrypoint-lib.sh",
