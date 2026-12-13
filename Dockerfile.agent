@@ -32,7 +32,7 @@ RUN apk add --no-cache curl unzip && \
     curl -fsSL "https://github.com/ast-grep/ast-grep/releases/download/${AST_GREP_VERSION}/app-${TOOL_ARCH}-unknown-linux-gnu.zip" -o /tmp/ast-grep.zip && \
     echo "${AST_GREP_SHA256}  /tmp/ast-grep.zip" | sha256sum -c - && \
     unzip -q /tmp/ast-grep.zip -d /tmp/ast-grep && \
-    install -m 755 /tmp/ast-grep/sg /usr/local/bin/ast-grep && \
+    install -m 755 /tmp/ast-grep/ast-grep /usr/local/bin/ast-grep && \
     rm -rf /tmp/ast-grep.zip /tmp/ast-grep
 
 FROM ${AGENT_NODE_IMAGE} AS agent-base
