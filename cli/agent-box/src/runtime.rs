@@ -27,18 +27,6 @@ const ASSETS: &[Asset] = &[
         contents: include_bytes!("../../../Dockerfile.agent"),
     },
     Asset {
-        path: "instructions/docker-ports.md",
-        contents: include_bytes!("../../../instructions/docker-ports.md"),
-    },
-    Asset {
-        path: "instructions/proxy-allowlist.md",
-        contents: include_bytes!("../../../instructions/proxy-allowlist.md"),
-    },
-    Asset {
-        path: "instructions/host-forwards.md",
-        contents: include_bytes!("../../../instructions/host-forwards.md"),
-    },
-    Asset {
         path: "proxy/Dockerfile",
         contents: include_bytes!("../../../proxy/Dockerfile"),
     },
@@ -75,6 +63,8 @@ const ASSETS: &[Asset] = &[
         contents: include_bytes!("../../../scripts/codex-entrypoint.sh"),
     },
 ];
+
+const INSTRUCTION_ASSETS: &[Asset] = include!(concat!(env!("OUT_DIR"), "/instruction_assets.rs"));
 
 pub(crate) struct RuntimePaths {
     pub(crate) assets: PathBuf,
@@ -130,7 +120,7 @@ fn home_dir() -> Result<PathBuf, String> {
 }
 
 fn materialize_assets(root: &Path) -> Result<(), String> {
-    for asset in ASSETS {
+    for asset in ASSETS.iter().chain(INSTRUCTION_ASSETS) {
         let path = root.join(asset.path);
         if fs::read(&path).ok().as_deref() == Some(asset.contents) {
             continue;
@@ -149,7 +139,7 @@ fn materialize_assets(root: &Path) -> Result<(), String> {
 }
 
 fn validate_assets(root: &Path) -> Result<(), String> {
-    for asset in ASSETS {
+    for asset in ASSETS.iter().chain(INSTRUCTION_ASSETS) {
         let path = root.join(asset.path);
         if !path.is_file() {
             return Err(format!(
@@ -162,10 +152,13 @@ fn validate_assets(root: &Path) -> Result<(), String> {
 }
 
 fn assets_hash() -> u64 {
-    ASSETS.iter().fold(0xcbf29ce484222325, |hash, asset| {
-        let hash = hash_bytes(hash, asset.path.as_bytes());
-        hash_bytes(hash, asset.contents)
-    })
+    ASSETS
+        .iter()
+        .chain(INSTRUCTION_ASSETS)
+        .fold(0xcbf29ce484222325, |hash, asset| {
+            let hash = hash_bytes(hash, asset.path.as_bytes());
+            hash_bytes(hash, asset.contents)
+        })
 }
 
 fn hash_bytes(initial: u64, bytes: &[u8]) -> u64 {
@@ -181,12 +174,17 @@ mod tests {
 
     #[test]
     fn embedded_runtime_contains_required_build_assets() {
-        let paths = ASSETS.iter().map(|asset| asset.path).collect::<Vec<_>>();
+        let paths = ASSETS
+            .iter()
+            .chain(INSTRUCTION_ASSETS)
+            .map(|asset| asset.path)
+            .collect::<Vec<_>>();
 
         assert!(paths.contains(&"docker-compose.yml"));
         assert!(paths.contains(&"docker-compose.docker.yml"));
         assert!(paths.contains(&"Dockerfile.agent"));
-        assert!(paths.contains(&"instructions/proxy-allowlist.md"));
+        assert!(paths.contains(&"instructions/global/information-sources.md"));
+        assert!(paths.contains(&"instructions/global/proxy-allowlist.md"));
         assert!(paths.contains(&"proxy/Dockerfile"));
         assert!(paths.contains(&"scripts/claude-entrypoint.sh"));
         assert!(paths.contains(&"scripts/codex-entrypoint.sh"));

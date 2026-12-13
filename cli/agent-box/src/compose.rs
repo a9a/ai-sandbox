@@ -283,32 +283,21 @@ fn write_runtime_instructions(
         .map(|path| fs::read_to_string(&path).map_err(|error| error.to_string()))
         .transpose()?
         .unwrap_or_default();
-    let proxy_template_path = sandbox_dir.join("instructions").join("proxy-allowlist.md");
-    let proxy_template = fs::read_to_string(&proxy_template_path)
-        .map_err(|error| format!("cannot read {}: {error}", proxy_template_path.display()))?;
+    let global_templates = read_instruction_templates(&sandbox_dir.join("instructions/global"))?;
     let port_range = workspace.docker_ports.filter(|_| docker_enabled);
-    let docker_template = port_range
-        .map(|_| {
-            let path = sandbox_dir.join("instructions").join("docker-ports.md");
-            fs::read_to_string(&path)
-                .map_err(|error| format!("cannot read {}: {error}", path.display()))
-        })
+    let docker_templates = port_range
+        .map(|_| read_instruction_templates(&sandbox_dir.join("instructions/docker")))
         .transpose()?;
-    let host_forward_template = if host_forwards.is_empty() {
-        None
-    } else {
-        Some(
-            fs::read_to_string(sandbox_dir.join("instructions").join("host-forwards.md"))
-                .map_err(|error| error.to_string())?,
-        )
-    };
+    let host_forward_templates = (!host_forwards.is_empty())
+        .then(|| read_instruction_templates(&sandbox_dir.join("instructions/host-forwards")))
+        .transpose()?;
     let contents = combined_runtime_instructions(
         &existing_instructions,
-        &proxy_template,
-        docker_template.as_deref().zip(port_range),
-        host_forward_template
+        &global_templates,
+        docker_templates.as_deref().zip(port_range),
+        host_forward_templates
             .as_deref()
-            .map(|template| (template, host_forwards)),
+            .map(|templates| (templates, host_forwards)),
     );
     fs::write(&instruction_path, contents).map_err(|error| error.to_string())?;
     Ok(instruction_path)
@@ -316,26 +305,52 @@ fn write_runtime_instructions(
 
 fn combined_runtime_instructions(
     existing: &str,
-    proxy_template: &str,
-    docker_template: Option<(&str, PortRange)>,
-    host_forward_template: Option<(&str, &[HostForward])>,
+    global_templates: &[String],
+    docker_templates: Option<(&[String], PortRange)>,
+    host_forward_templates: Option<(&[String], &[HostForward])>,
 ) -> String {
     let mut contents = existing.trim_end().to_string();
-    append_instruction_section(&mut contents, proxy_template);
-    if let Some((template, port_range)) = docker_template {
-        let rendered = template
-            .replace("{{docker_port_range}}", &port_range.to_string())
-            .replace("{{example_port}}", &port_range.start.to_string());
-        append_instruction_section(&mut contents, &rendered);
+    append_instruction_sections(&mut contents, global_templates);
+    if let Some((templates, port_range)) = docker_templates {
+        let rendered = templates
+            .iter()
+            .map(|template| {
+                template
+                    .replace("{{docker_port_range}}", &port_range.to_string())
+                    .replace("{{example_port}}", &port_range.start.to_string())
+            })
+            .collect::<Vec<_>>();
+        append_instruction_sections(&mut contents, &rendered);
     }
-    if let Some((template, host_forwards)) = host_forward_template {
-        append_instruction_section(
-            &mut contents,
-            &host_forward_instructions(template, host_forwards),
-        );
+    if let Some((templates, host_forwards)) = host_forward_templates {
+        let rendered = templates
+            .iter()
+            .map(|template| host_forward_instructions(template, host_forwards))
+            .collect::<Vec<_>>();
+        append_instruction_sections(&mut contents, &rendered);
     }
     contents.push('\n');
     contents
+}
+
+fn read_instruction_templates(directory: &Path) -> Result<Vec<String>, String> {
+    let mut paths = fs::read_dir(directory)
+        .map_err(|error| format!("cannot read {}: {error}", directory.display()))?
+        .map(|entry| {
+            entry
+                .map(|entry| entry.path())
+                .map_err(|error| error.to_string())
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    paths.retain(|path| path.extension().is_some_and(|extension| extension == "md"));
+    paths.sort();
+    paths
+        .into_iter()
+        .map(|path| {
+            fs::read_to_string(&path)
+                .map_err(|error| format!("cannot read {}: {error}", path.display()))
+        })
+        .collect()
 }
 
 fn host_forward_instructions(template: &str, forwards: &[HostForward]) -> String {
@@ -354,6 +369,12 @@ fn append_instruction_section(contents: &mut String, section: &str) {
         contents.push_str("\n\n");
     }
     contents.push_str(section.trim());
+}
+
+fn append_instruction_sections(contents: &mut String, sections: &[String]) {
+    for section in sections {
+        append_instruction_section(contents, section);
+    }
 }
 
 fn write_service_mounts(contents: &mut String, service: &str, workspace: &Workspace) {
@@ -564,9 +585,12 @@ mod tests {
     fn runtime_instructions_preserve_user_instructions() {
         let instructions = combined_runtime_instructions(
             "# Existing instructions\n\n- Keep this rule.\n",
-            "Tell the user to run the agent-box launcher with `squid-reload`.",
+            &[
+                "Use local source code before documentation.".to_string(),
+                "Tell the user to run the agent-box launcher with `squid-reload`.".to_string(),
+            ],
             Some((
-                "Use `$SANDBOX_DOCKER_PORT_RANGE={{docker_port_range}}`. Example: `docker run -p {{example_port}}:80 nginx`.",
+                &["Use `$SANDBOX_DOCKER_PORT_RANGE={{docker_port_range}}`. Example: `docker run -p {{example_port}}:80 nginx`.".to_string()],
                 PortRange {
                     start: 18000,
                     end: 18099,
@@ -576,6 +600,7 @@ mod tests {
         );
 
         assert!(instructions.starts_with("# Existing instructions"));
+        assert!(instructions.contains("Use local source code before documentation."));
         assert!(instructions.contains("agent-box launcher with `squid-reload`"));
         assert!(instructions.contains("$SANDBOX_DOCKER_PORT_RANGE"));
         assert!(instructions.contains("docker run -p 18000:80 nginx"));
@@ -585,14 +610,17 @@ mod tests {
     fn runtime_instructions_always_include_proxy_guidance() {
         let instructions = combined_runtime_instructions(
             "",
-            "Run the agent-box launcher with `squid-reload`.",
+            &[
+                "Use local source code before documentation.".to_string(),
+                "Run the agent-box launcher with `squid-reload`.".to_string(),
+            ],
             None,
             None,
         );
 
         assert_eq!(
             instructions,
-            "Run the agent-box launcher with `squid-reload`.\n"
+            "Use local source code before documentation.\n\nRun the agent-box launcher with `squid-reload`.\n"
         );
     }
 }
