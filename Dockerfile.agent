@@ -5,23 +5,42 @@ ARG CODEX_NODE_IMAGE=node:24-slim@sha256:d6aa754f16b3197301076f047b5def2f02ea1db
 ARG HELM_VERSION=v3.22.0
 ARG MISE_VERSION=2026.10.4
 ARG MISE_MINISIGN_KEY=RWTC3g8W3z4RZK3V3qv7fa1QY4JEWyBtqIHW+85QlJpZc5yG+uNYNBSZ
+ARG YQ_VERSION=v4.55.1
+ARG AST_GREP_VERSION=0.51.4
+ARG UV_VERSION=0.13.15
 
 FROM ${DOCKER_CLI_IMAGE} AS dockercli
 
 FROM dockercli AS agent-tools
 ARG HELM_VERSION=v3.22.0
+ARG YQ_VERSION
+ARG AST_GREP_VERSION
+ARG UV_VERSION
 ARG TARGETARCH
 
-RUN apk add --no-cache curl tar && \
+RUN apk add --no-cache curl tar unzip && \
     case "${TARGETARCH}" in \
-      amd64|arm64) HELM_ARCH="${TARGETARCH}" ;; \
+      amd64) HELM_ARCH=amd64; TOOL_ARCH=x86_64; YQ_SHA256=6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9; AST_GREP_SHA256=d45e3e09868fe7feda84a8d3ea507529c651b5a251e4a39b628a4030180b02e1; UV_SHA256=0bfe1e1319fcf977189b2cae1e39de6525f9412714a580b5c6d209d03e7dceab ;; \
+      arm64) HELM_ARCH=arm64; TOOL_ARCH=aarch64; YQ_SHA256=69d0349df0e6b6bcedc7261d4672c09169505fbbbce277e4a20dcec8ee7580e9; AST_GREP_SHA256=f69f77886e2facaf1ef953566f2dc50cbdc8a6ee0f491d77bbb213443fc7113b; UV_SHA256=9c7ffc5ef480251577f6388ef1c09b5d717a61df5b23bdbd03ebf63ee9102767 ;; \
       *) echo "Unsupported TARGETARCH for Helm: ${TARGETARCH}" >&2; exit 1 ;; \
     esac && \
     curl -fsSL "https://get.helm.sh/helm-${HELM_VERSION}-linux-${HELM_ARCH}.tar.gz" -o /tmp/helm.tgz && \
     tar -xzf /tmp/helm.tgz -C /tmp && \
     mv /tmp/linux-${HELM_ARCH}/helm /usr/local/bin/helm && \
     chmod +x /usr/local/bin/helm && \
-    rm -rf /tmp/helm.tgz /tmp/linux-${HELM_ARCH}
+    curl -fsSL "https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_${HELM_ARCH}" -o /usr/local/bin/yq && \
+    echo "${YQ_SHA256}  /usr/local/bin/yq" | sha256sum -c - && \
+    chmod +x /usr/local/bin/yq && \
+    curl -fsSL "https://github.com/ast-grep/ast-grep/releases/download/${AST_GREP_VERSION}/app-${TOOL_ARCH}-unknown-linux-gnu.zip" -o /tmp/ast-grep.zip && \
+    echo "${AST_GREP_SHA256}  /tmp/ast-grep.zip" | sha256sum -c - && \
+    unzip -q /tmp/ast-grep.zip -d /tmp/ast-grep && \
+    install -m 755 /tmp/ast-grep/sg /usr/local/bin/sg && \
+    curl -fsSL "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-${TOOL_ARCH}-unknown-linux-gnu.tar.gz" -o /tmp/uv.tar.gz && \
+    echo "${UV_SHA256}  /tmp/uv.tar.gz" | sha256sum -c - && \
+    tar -xzf /tmp/uv.tar.gz -C /tmp && \
+    install -m 755 "/tmp/uv-${TOOL_ARCH}-unknown-linux-gnu/uv" /usr/local/bin/uv && \
+    install -m 755 "/tmp/uv-${TOOL_ARCH}-unknown-linux-gnu/uvx" /usr/local/bin/uvx && \
+    rm -rf /tmp/helm.tgz /tmp/linux-${HELM_ARCH} /tmp/ast-grep.zip /tmp/ast-grep /tmp/uv.tar.gz "/tmp/uv-${TOOL_ARCH}-unknown-linux-gnu"
 
 FROM ${CLAUDE_NODE_IMAGE} AS claude-base
 ARG CLAUDE_CODE_VERSION=2.1.346
@@ -29,12 +48,50 @@ ARG MISE_VERSION
 ARG MISE_MINISIGN_KEY
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    git \
-    curl \
-    gosu \
+    bash \
+    bzip2 \
     ca-certificates \
+    curl \
+    diffutils \
+    dnsutils \
+    fd-find \
+    file \
+    gawk \
+    gettext-base \
+    git \
+    gosu \
+    gzip \
+    iproute2 \
+    jq \
+    lsof \
     minisign \
+    netcat-openbsd \
+    openssh-client \
+    openssl \
+    patch \
+    procps \
+    python3 \
+    ripgrep \
+    shellcheck \
+    shfmt \
+    sqlite3 \
+    tar \
+    time \
+    tini \
+    tree \
+    unzip \
+    util-linux \
+    xmlstarlet \
+    xz-utils \
+    zip \
+    zstd \
+    && ln -s /usr/bin/fdfind /usr/local/bin/fd \
     && rm -rf /var/lib/apt/lists/*
+
+COPY --from=agent-tools /usr/local/bin/yq /usr/local/bin/yq
+COPY --from=agent-tools /usr/local/bin/sg /usr/local/bin/sg
+COPY --from=agent-tools /usr/local/bin/uv /usr/local/bin/uv
+COPY --from=agent-tools /usr/local/bin/uvx /usr/local/bin/uvx
 
 # Download a pinned mise release and verify the signed checksum manifest before
 # installing it. Project runtimes remain opt-in via `mise install`.
@@ -83,14 +140,51 @@ ARG MISE_VERSION
 ARG MISE_MINISIGN_KEY
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
+    bash \
     bubblewrap \
-    git \
-    curl \
-    gosu \
-    procps \
+    bzip2 \
     ca-certificates \
+    curl \
+    diffutils \
+    dnsutils \
+    fd-find \
+    file \
+    gawk \
+    gettext-base \
+    git \
+    gosu \
+    gzip \
+    iproute2 \
+    jq \
+    lsof \
     minisign \
+    netcat-openbsd \
+    openssh-client \
+    openssl \
+    patch \
+    procps \
+    python3 \
+    ripgrep \
+    shellcheck \
+    shfmt \
+    sqlite3 \
+    tar \
+    time \
+    tini \
+    tree \
+    unzip \
+    util-linux \
+    xmlstarlet \
+    xz-utils \
+    zip \
+    zstd \
+    && ln -s /usr/bin/fdfind /usr/local/bin/fd \
     && rm -rf /var/lib/apt/lists/*
+
+COPY --from=agent-tools /usr/local/bin/yq /usr/local/bin/yq
+COPY --from=agent-tools /usr/local/bin/sg /usr/local/bin/sg
+COPY --from=agent-tools /usr/local/bin/uv /usr/local/bin/uv
+COPY --from=agent-tools /usr/local/bin/uvx /usr/local/bin/uvx
 
 # Download a pinned mise release and verify the signed checksum manifest before
 # installing it. Project runtimes remain opt-in via `mise install`.
