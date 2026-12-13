@@ -10,7 +10,7 @@ set +a
 docker build \
   -f "$ROOT_DIR/Dockerfile.agent" \
   --target codex \
-  --build-arg CODEX_NODE_IMAGE="$CODEX_NODE_IMAGE" \
+  --build-arg AGENT_NODE_IMAGE="$AGENT_NODE_IMAGE" \
   --build-arg CODEX_VERSION="$CODEX_VERSION" \
   -t "$CODEX_IMAGE_NAME" \
   "$ROOT_DIR"

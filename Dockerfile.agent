@@ -1,7 +1,6 @@
 # syntax=docker/dockerfile:1@sha256:4edf897a3ffa55b89f906fc8cc78afdb3f1834cc9c7083565e611a8a7d5fe99e
 ARG DOCKER_CLI_IMAGE=docker:29-cli
-ARG CLAUDE_NODE_IMAGE=node:24-slim@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20
-ARG CODEX_NODE_IMAGE=node:24-slim@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20
+ARG AGENT_NODE_IMAGE=node:24-slim@sha256:d6aa754f16b3197301076f047b5def2f02ea1dbbc2ca920407d46d7ec7f87b20
 ARG HELM_VERSION=v3.22.0
 ARG MISE_VERSION=2026.10.4
 ARG MISE_MINISIGN_KEY=RWTC3g8W3z4RZK3V3qv7fa1QY4JEWyBtqIHW+85QlJpZc5yG+uNYNBSZ
@@ -42,8 +41,7 @@ RUN apk add --no-cache curl tar unzip && \
     install -m 755 "/tmp/uv-${TOOL_ARCH}-unknown-linux-gnu/uvx" /usr/local/bin/uvx && \
     rm -rf /tmp/helm.tgz /tmp/linux-${HELM_ARCH} /tmp/ast-grep.zip /tmp/ast-grep /tmp/uv.tar.gz "/tmp/uv-${TOOL_ARCH}-unknown-linux-gnu"
 
-FROM ${CLAUDE_NODE_IMAGE} AS claude-base
-ARG CLAUDE_CODE_VERSION=2.1.346
+FROM ${AGENT_NODE_IMAGE} AS agent-base
 ARG MISE_VERSION
 ARG MISE_MINISIGN_KEY
 
@@ -107,8 +105,6 @@ RUN set -eux; \
     install -m 755 "$asset" /usr/local/bin/mise; \
     rm -f SHASUMS256.txt SHASUMS256.txt.minisig "$asset"
 
-RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}
-
 RUN usermod -l devops node && \
     groupmod -n devops node && \
     usermod -d /home/devops -m devops
@@ -116,6 +112,10 @@ RUN usermod -l devops node && \
 WORKDIR /home/devops/project
 ENV PATH=/home/devops/.local/share/mise/shims:${PATH}
 COPY scripts/mise-profile.sh /etc/profile.d/mise.sh
+
+FROM agent-base AS claude-base
+ARG CLAUDE_CODE_VERSION=2.1.346
+RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}
 
 FROM claude-base AS claude
 COPY scripts/claude-entrypoint.sh /usr/local/bin/claude-entrypoint.sh
@@ -134,81 +134,13 @@ COPY scripts/agent-entrypoint-lib.sh /usr/local/bin/agent-entrypoint-lib.sh
 RUN chmod +x /usr/local/bin/claude-entrypoint.sh
 ENTRYPOINT ["/usr/local/bin/claude-entrypoint.sh"]
 
-FROM ${CODEX_NODE_IMAGE} AS codex-base
+FROM agent-base AS codex-base
 ARG CODEX_VERSION=0.177.4
-ARG MISE_VERSION
-ARG MISE_MINISIGN_KEY
-
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    bash \
-    bubblewrap \
-    bzip2 \
-    ca-certificates \
-    curl \
-    diffutils \
-    dnsutils \
-    fd-find \
-    file \
-    gawk \
-    gettext-base \
-    git \
-    gosu \
-    gzip \
-    iproute2 \
-    jq \
-    lsof \
-    minisign \
-    netcat-openbsd \
-    openssh-client \
-    openssl \
-    patch \
-    procps \
-    python3 \
-    ripgrep \
-    shellcheck \
-    shfmt \
-    sqlite3 \
-    tar \
-    time \
-    tini \
-    tree \
-    unzip \
-    util-linux \
-    xmlstarlet \
-    xz-utils \
-    zip \
-    zstd \
-    && ln -s /usr/bin/fdfind /usr/local/bin/fd \
+RUN apt-get update && apt-get install -y --no-install-recommends bubblewrap \
     && rm -rf /var/lib/apt/lists/*
-
-COPY --from=agent-tools /usr/local/bin/yq /usr/local/bin/yq
-COPY --from=agent-tools /usr/local/bin/sg /usr/local/bin/sg
-COPY --from=agent-tools /usr/local/bin/uv /usr/local/bin/uv
-COPY --from=agent-tools /usr/local/bin/uvx /usr/local/bin/uvx
-
-# Download a pinned mise release and verify the signed checksum manifest before
-# installing it. Project runtimes remain opt-in via `mise install`.
-RUN set -eux; \
-    base="https://github.com/jdx/mise/releases/download/v${MISE_VERSION}"; \
-    asset="mise-v${MISE_VERSION}-linux-$(dpkg --print-architecture | sed 's/amd64/x64/; s/arm64/arm64/')"; \
-    cd /tmp; \
-    curl -fsSLO "$base/SHASUMS256.txt"; \
-    curl -fsSLO "$base/SHASUMS256.txt.minisig"; \
-    curl -fsSLO "$base/$asset"; \
-    minisign -Vm SHASUMS256.txt -P "$MISE_MINISIGN_KEY"; \
-    grep " ./$asset\$" SHASUMS256.txt | sha256sum -c --strict; \
-    install -m 755 "$asset" /usr/local/bin/mise; \
-    rm -f SHASUMS256.txt SHASUMS256.txt.minisig "$asset"
 
 RUN npm install -g @openai/codex@${CODEX_VERSION}
 
-RUN usermod -l devops node && \
-    groupmod -n devops node && \
-    usermod -d /home/devops -m devops
-
-WORKDIR /home/devops/project
-ENV PATH=/home/devops/.local/share/mise/shims:${PATH}
-COPY scripts/mise-profile.sh /etc/profile.d/mise.sh
 
 FROM codex-base AS codex
 COPY scripts/codex-entrypoint.sh /usr/local/bin/codex-entrypoint.sh

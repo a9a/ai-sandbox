@@ -104,7 +104,7 @@ services:
       dockerfile: Dockerfile.agent
       target: claude
       args:
-        CLAUDE_NODE_IMAGE: ${CLAUDE_NODE_IMAGE:-node:24-slim@sha256:0e0ff40c39bc087845bfb27465a0df4ea419520094bc35842ff83dd8cbe6f9b6}
+        AGENT_NODE_IMAGE: ${AGENT_NODE_IMAGE}
         CLAUDE_CODE_VERSION: ${CLAUDE_CODE_VERSION:-2.1.346}
         MISE_VERSION: ${MISE_VERSION:-2026.10.4}
     image: ${CLAUDE_IMAGE_NAME:-ai-sandbox-claude-agent:local}
@@ -129,7 +129,7 @@ services:
       dockerfile: Dockerfile.agent
       target: codex
       args:
-        CODEX_NODE_IMAGE: ${CODEX_NODE_IMAGE:-node:24-slim@sha256:0e0ff40c39bc087845bfb27465a0df4ea419520094bc35842ff83dd8cbe6f9b6}
+        AGENT_NODE_IMAGE: ${AGENT_NODE_IMAGE}
         CODEX_VERSION: ${CODEX_VERSION:-0.177.4}
         MISE_VERSION: ${MISE_VERSION:-2026.10.4}
     image: ${CODEX_IMAGE_NAME:-ai-sandbox-codex-agent:local}
