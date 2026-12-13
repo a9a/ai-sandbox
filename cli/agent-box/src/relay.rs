@@ -31,8 +31,12 @@ fn relay(client: TcpStream, target: std::net::SocketAddr) {
     let Ok(server) = TcpStream::connect(target) else {
         return;
     };
-    let Ok(client_read) = client.try_clone() else { return };
-    let Ok(server_read) = server.try_clone() else { return };
+    let Ok(client_read) = client.try_clone() else {
+        return;
+    };
+    let Ok(server_read) = server.try_clone() else {
+        return;
+    };
     let copy_up = thread::spawn(move || io::copy(&mut &client_read, &mut &server));
     let _ = io::copy(&mut &server_read, &mut &client);
     let _ = copy_up.join();

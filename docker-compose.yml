@@ -102,7 +102,7 @@ services:
       target: claude
       args:
         CLAUDE_NODE_IMAGE: ${CLAUDE_NODE_IMAGE:-node:24-slim@sha256:0e0ff40c39bc087845bfb27465a0df4ea419520094bc35842ff83dd8cbe6f9b6}
-        CLAUDE_CODE_VERSION: ${CLAUDE_CODE_VERSION:-2.1.280}
+        CLAUDE_CODE_VERSION: ${CLAUDE_CODE_VERSION:-2.1.346}
     image: ${CLAUDE_IMAGE_NAME:-ai-sandbox-claude-agent:local}
     container_name: ${CLAUDE_CONTAINER_NAME:-ai-sandbox-claude-agent}
     environment:
@@ -126,7 +126,7 @@ services:
       target: codex
       args:
         CODEX_NODE_IMAGE: ${CODEX_NODE_IMAGE:-node:24-slim@sha256:0e0ff40c39bc087845bfb27465a0df4ea419520094bc35842ff83dd8cbe6f9b6}
-        CODEX_VERSION: ${CODEX_VERSION:-0.155.0}
+        CODEX_VERSION: ${CODEX_VERSION:-0.177.4}
     image: ${CODEX_IMAGE_NAME:-ai-sandbox-codex-agent:local}
     container_name: ${CODEX_CONTAINER_NAME:-ai-sandbox-codex-agent}
     environment:

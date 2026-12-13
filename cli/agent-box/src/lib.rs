@@ -5,7 +5,8 @@ mod relay;
 
 use compose::{
     runtime_project_name, workspace_container_context, write_compose_override,
-    write_forwarder_override, write_host_forwarder_override, write_proxy_override, write_shared_dind_override,
+    write_forwarder_override, write_host_forwarder_override, write_proxy_override,
+    write_shared_dind_override,
 };
 use config::{
     load_config, user_allowlist_path, Defaults, Mount, Workspace, CURRENT_DIRECTORY_DOCKER_PORTS,
@@ -305,17 +306,30 @@ fn ensure_host_relay(output_dir: &Path, forwards: &[config::HostForward]) -> Res
     fs::write(&pid_path, format!("{}\n", child.id())).map_err(|error| error.to_string())?;
     thread::sleep(Duration::from_millis(100));
     if !pid_is_running(child.id()) {
-        return Err("host forward relay exited during startup; check whether its local ports are already in use".to_string());
+        return Err(
+            "host forward relay exited during startup; check whether its local ports are already in use"
+                .to_string(),
+        );
     }
     Ok(())
 }
 
 fn stop_host_relay(pid_path: &Path) -> Result<(), String> {
-    let Ok(value) = fs::read_to_string(pid_path) else { return Ok(()) };
-    let Ok(pid) = value.trim().parse::<u32>() else { return Ok(()) };
+    let Ok(value) = fs::read_to_string(pid_path) else {
+        return Ok(());
+    };
+    let Ok(pid) = value.trim().parse::<u32>() else {
+        return Ok(());
+    };
     if pid_is_running(pid) {
-        let status = Command::new("kill").arg("-TERM").arg(pid.to_string()).status().map_err(|error| error.to_string())?;
-        if !status.success() { return Err(format!("cannot stop host forward relay process {pid}")); }
+        let status = Command::new("kill")
+            .arg("-TERM")
+            .arg(pid.to_string())
+            .status()
+            .map_err(|error| error.to_string())?;
+        if !status.success() {
+            return Err(format!("cannot stop host forward relay process {pid}"));
+        }
         for _ in 0..20 {
             if !pid_is_running(pid) {
                 break;
@@ -331,7 +345,12 @@ fn stop_host_relay(pid_path: &Path) -> Result<(), String> {
 }
 
 fn pid_is_running(pid: u32) -> bool {
-    Command::new("kill").arg("-0").arg(pid.to_string()).status().map(|status| status.success()).unwrap_or(false)
+    Command::new("kill")
+        .arg("-0")
+        .arg(pid.to_string())
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false)
 }
 
 fn reload_host_forwards() -> Result<(), String> {
@@ -340,9 +359,18 @@ fn reload_host_forwards() -> Result<(), String> {
     let pid_path = relay_pid_path(&runtime_paths.generated);
     stop_host_relay(&pid_path)?;
     ensure_host_relay(&runtime_paths.generated, &config.host_forwards)?;
-    let proxy_override = write_proxy_override(&runtime_paths.generated, &runtime_paths.assets.join("proxy/allowed-domains.txt"), &user_allowlist_path()?)?;
-    let override_path = write_host_forwarder_override(&runtime_paths.generated, &config.host_forwards)?;
-    run_command(host_forwarder_reload_command(&runtime_paths.assets, &proxy_override, override_path.as_deref()))
+    let proxy_override = write_proxy_override(
+        &runtime_paths.generated,
+        &runtime_paths.assets.join("proxy/allowed-domains.txt"),
+        &user_allowlist_path()?,
+    )?;
+    let override_path =
+        write_host_forwarder_override(&runtime_paths.generated, &config.host_forwards)?;
+    run_command(host_forwarder_reload_command(
+        &runtime_paths.assets,
+        &proxy_override,
+        override_path.as_deref(),
+    ))
 }
 
 fn reload_proxy() -> Result<(), String> {
@@ -631,7 +659,16 @@ fn shared_services_command(
 fn remove_host_forwarder_command(sandbox_dir: &Path) -> Command {
     let mut command = Command::new("docker");
     command.env("COMPOSE_IGNORE_ORPHANS", "true");
-    command.current_dir(sandbox_dir).arg("compose").arg("--project-name").arg("ai-sandbox").arg("-f").arg("docker-compose.yml").arg("rm").arg("-sf").arg("host-ssh-forwarder");
+    command
+        .current_dir(sandbox_dir)
+        .arg("compose")
+        .arg("--project-name")
+        .arg("ai-sandbox")
+        .arg("-f")
+        .arg("docker-compose.yml")
+        .arg("rm")
+        .arg("-sf")
+        .arg("host-ssh-forwarder");
     command
 }
 
@@ -652,7 +689,14 @@ fn host_forwarder_reload_command(
         .arg("-f")
         .arg(proxy_override);
     if let Some(override_path) = host_forwarder_override {
-        command.arg("-f").arg(override_path).arg("up").arg("-d").arg("--wait").arg("--force-recreate").arg("host-ssh-forwarder");
+        command
+            .arg("-f")
+            .arg(override_path)
+            .arg("up")
+            .arg("-d")
+            .arg("--wait")
+            .arg("--force-recreate")
+            .arg("host-ssh-forwarder");
     } else {
         command.arg("rm").arg("-sf").arg("host-ssh-forwarder");
     }
@@ -911,16 +955,28 @@ mod tests {
     #[test]
     fn rebuild_flag_is_forwarded_to_shared_services() {
         let proxy_override = Path::new("/tmp/proxy.yml");
-        let rebuild_args =
-            shared_services_command(Path::new("/sandbox"), proxy_override, None, None, None, true)
-                .get_args()
-                .map(|argument| argument.to_string_lossy().into_owned())
-                .collect::<Vec<_>>();
-        let reuse_args =
-            shared_services_command(Path::new("/sandbox"), proxy_override, None, None, None, false)
-                .get_args()
-                .map(|argument| argument.to_string_lossy().into_owned())
-                .collect::<Vec<_>>();
+        let rebuild_args = shared_services_command(
+            Path::new("/sandbox"),
+            proxy_override,
+            None,
+            None,
+            None,
+            true,
+        )
+        .get_args()
+        .map(|argument| argument.to_string_lossy().into_owned())
+        .collect::<Vec<_>>();
+        let reuse_args = shared_services_command(
+            Path::new("/sandbox"),
+            proxy_override,
+            None,
+            None,
+            None,
+            false,
+        )
+        .get_args()
+        .map(|argument| argument.to_string_lossy().into_owned())
+        .collect::<Vec<_>>();
 
         assert!(rebuild_args.iter().any(|argument| argument == "--build"));
         assert!(!reuse_args.iter().any(|argument| argument == "--build"));

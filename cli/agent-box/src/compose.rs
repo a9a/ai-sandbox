@@ -329,7 +329,10 @@ fn combined_runtime_instructions(
         append_instruction_section(&mut contents, &rendered);
     }
     if let Some((template, host_forwards)) = host_forward_template {
-        append_instruction_section(&mut contents, &host_forward_instructions(template, host_forwards));
+        append_instruction_section(
+            &mut contents,
+            &host_forward_instructions(template, host_forwards),
+        );
     }
     contents.push('\n');
     contents

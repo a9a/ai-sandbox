@@ -3,8 +3,8 @@ use std::collections::HashMap;
 use std::env;
 use std::fmt;
 use std::fs;
-use std::path::{Path, PathBuf};
 use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone)]
 pub(crate) struct Workspace {
@@ -215,11 +215,23 @@ fn parse_config(config_path: &Path, contents: &str) -> Result<Config, String> {
                 }
             }
             Section::HostForward => {
-                let forward = host_forwards.last_mut().expect("host forward section exists");
+                let forward = host_forwards
+                    .last_mut()
+                    .expect("host forward section exists");
                 match key {
                     "name" => forward.name = value,
-                    "agent_port" => forward.agent_port = parse_port(config_path, line_number + 1, &value)?,
-                    "target" => forward.target = value.parse().map_err(|_| format!("{}:{}: target must be an IP:port such as 10.0.1.96:22", config_path.display(), line_number + 1))?,
+                    "agent_port" => {
+                        forward.agent_port = parse_port(config_path, line_number + 1, &value)?
+                    }
+                    "target" => {
+                        forward.target = value.parse().map_err(|_| {
+                            format!(
+                                "{}:{}: target must be an IP:port such as 10.0.1.96:22",
+                                config_path.display(),
+                                line_number + 1
+                            )
+                        })?
+                    }
                     _ => return Err(unknown_key(config_path, line_number + 1, key)),
                 }
             }
@@ -246,17 +258,40 @@ fn parse_config(config_path: &Path, contents: &str) -> Result<Config, String> {
 }
 
 fn parse_port(config_path: &Path, line_number: usize, value: &str) -> Result<u16, String> {
-    value.parse().ok().filter(|port: &u16| *port > 0).ok_or_else(|| format!("{}:{}: invalid port '{}'", config_path.display(), line_number, value))
+    value
+        .parse()
+        .ok()
+        .filter(|port: &u16| *port > 0)
+        .ok_or_else(|| {
+            format!(
+                "{}:{}: invalid port '{}'",
+                config_path.display(),
+                line_number,
+                value
+            )
+        })
 }
 
 fn validate_host_forwards(config_path: &Path, forwards: &[HostForward]) -> Result<(), String> {
     let mut ports = HashMap::new();
     for forward in forwards {
-        if forward.name.is_empty() || !(19000..=19099).contains(&forward.agent_port) || forward.target.port() == 0 {
-            return Err(format!("{}: host forward requires name, agent_port in 19000-19099, and target IP:port", config_path.display()));
+        if forward.name.is_empty()
+            || !(19000..=19099).contains(&forward.agent_port)
+            || forward.target.port() == 0
+        {
+            return Err(format!(
+                "{}: host forward requires name, agent_port in 19000-19099, and target IP:port",
+                config_path.display()
+            ));
         }
         if let Some(existing) = ports.insert(forward.agent_port, &forward.name) {
-            return Err(format!("{}: host forwards '{}' and '{}' use agent_port {}", config_path.display(), existing, forward.name, forward.agent_port));
+            return Err(format!(
+                "{}: host forwards '{}' and '{}' use agent_port {}",
+                config_path.display(),
+                existing,
+                forward.name,
+                forward.agent_port
+            ));
         }
     }
     Ok(())
