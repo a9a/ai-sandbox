@@ -12,8 +12,17 @@ pub(crate) struct Workspace {
     pub(crate) mounts: Vec<Mount>,
     pub(crate) docker_ports: Option<PortRange>,
     pub(crate) tools: BTreeMap<String, String>,
+    pub(crate) mcp_servers: Vec<McpServer>,
     pub(crate) display_name: Option<String>,
     pub(crate) runtime_name: Option<String>,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct McpServer {
+    pub(crate) name: String,
+    pub(crate) command: Option<String>,
+    pub(crate) args: Vec<String>,
+    pub(crate) url: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -97,6 +106,7 @@ fn parse_config(config_path: &Path, contents: &str) -> Result<Config, String> {
         Mount,
         HostForward,
         WorkspaceTools,
+        WorkspaceMcpServer(usize),
     }
 
     let mut defaults = Defaults {
@@ -131,6 +141,7 @@ fn parse_config(config_path: &Path, contents: &str) -> Result<Config, String> {
                     mounts: Vec::new(),
                     docker_ports: None,
                     tools: BTreeMap::new(),
+                    mcp_servers: Vec::new(),
                     display_name: None,
                     runtime_name: None,
                 });
@@ -164,6 +175,15 @@ fn parse_config(config_path: &Path, contents: &str) -> Result<Config, String> {
                     ));
                 }
                 section = Section::WorkspaceTools;
+                continue;
+            }
+            "[[workspaces.mcp_servers]]" => {
+                finish_mount(&mut current_workspace, &mut current_mount)?;
+                let workspace = current_workspace.as_mut().ok_or_else(|| {
+                    format!("{}:{}: MCP server defined before workspace", config_path.display(), line_number + 1)
+                })?;
+                workspace.mcp_servers.push(McpServer::default());
+                section = Section::WorkspaceMcpServer(workspace.mcp_servers.len() - 1);
                 continue;
             }
             "[[host_forwards]]" => {
@@ -231,6 +251,19 @@ fn parse_config(config_path: &Path, contents: &str) -> Result<Config, String> {
                     ));
                 }
                 workspace.tools.insert(key.to_string(), value);
+            }
+            Section::WorkspaceMcpServer(index) => {
+                let server = &mut current_workspace
+                    .as_mut()
+                    .expect("MCP server section requires workspace")
+                    .mcp_servers[index];
+                match key {
+                    "name" => server.name = value,
+                    "command" => server.command = Some(value),
+                    "url" => server.url = Some(value),
+                    "args" => server.args = parse_string_array(config_path, line_number + 1, &value)?,
+                    _ => return Err(unknown_key(config_path, line_number + 1, key)),
+                }
             }
             Section::Mount => {
                 let mount = current_mount.as_mut().ok_or_else(|| {
@@ -365,6 +398,21 @@ fn validate_config(config_path: &Path, workspaces: &[Workspace]) -> Result<(), S
                 ));
             }
         }
+        let mut mcp_names = std::collections::BTreeSet::new();
+        for server in &workspace.mcp_servers {
+            if server.name.trim().is_empty()
+                || !mcp_names.insert(server.name.as_str())
+                || (server.command.is_some() == server.url.is_some())
+                || server.command.as_deref().is_some_and(|command| command.trim().is_empty())
+                || server.url.as_deref().is_some_and(|url| !url.starts_with("http://") && !url.starts_with("https://"))
+                || (server.url.is_some() && !server.args.is_empty())
+            {
+                return Err(format!(
+                    "{}: workspace '{}' has an invalid MCP server (require a unique name and exactly one of command or url; url servers cannot have args)",
+                    config_path.display(), workspace.name
+                ));
+            }
+        }
         if let Some(port_range) = workspace.docker_ports {
             if port_range.overlaps(CURRENT_DIRECTORY_DOCKER_PORTS) {
                 return Err(format!(
@@ -420,6 +468,42 @@ fn parse_value(value: &str) -> String {
         .trim_matches('"')
         .trim_matches('\'')
         .to_string()
+}
+
+fn parse_string_array(config_path: &Path, line_number: usize, value: &str) -> Result<Vec<String>, String> {
+    let value = value.trim();
+    if !value.starts_with('[') || !value.ends_with(']') {
+        return Err(format!("{}:{}: expected an array of quoted strings", config_path.display(), line_number));
+    }
+    let inner = &value[1..value.len() - 1];
+    let mut result = Vec::new();
+    let mut start = 0;
+    let mut quoted = false;
+    let mut escaped = false;
+    for (index, ch) in inner.char_indices() {
+        if escaped { escaped = false; continue; }
+        if quoted && ch == '\\' { escaped = true; continue; }
+        if ch == '"' { quoted = !quoted; continue; }
+        if ch == ',' && !quoted {
+            push_string_array_item(config_path, line_number, &inner[start..index], &mut result)?;
+            start = index + ch.len_utf8();
+        }
+    }
+    if quoted || escaped {
+        return Err(format!("{}:{}: unterminated string in MCP args", config_path.display(), line_number));
+    }
+    push_string_array_item(config_path, line_number, &inner[start..], &mut result)?;
+    Ok(result)
+}
+
+fn push_string_array_item(config_path: &Path, line_number: usize, value: &str, output: &mut Vec<String>) -> Result<(), String> {
+    let value = value.trim();
+    if value.is_empty() { return Ok(()); }
+    if !value.starts_with('"') || !value.ends_with('"') {
+        return Err(format!("{}:{}: MCP args must be quoted strings", config_path.display(), line_number));
+    }
+    output.push(value[1..value.len() - 1].replace("\\\"", "\"").replace("\\\\", "\\"));
+    Ok(())
 }
 
 fn parse_bool(config_path: &Path, line_number: usize, value: &str) -> Result<bool, String> {
@@ -567,6 +651,35 @@ host = "/workspace/source"
             config.workspaces[0].tools.get("node"),
             Some(&"22.14.0".to_string())
         );
+    }
+
+    #[test]
+    fn parses_workspace_mcp_servers() {
+        let contents = r#"
+[[workspaces]]
+name = "tools"
+
+[[workspaces.mcp_servers]]
+name = "local-helper"
+command = "npx"
+args = ["-y", "@example/mcp-server"]
+
+[[workspaces.mcp_servers]]
+name = "docs"
+url = "https://example.com/mcp"
+
+[[workspaces.mounts]]
+name = "source"
+host = "/workspace/source"
+"#;
+
+        let config = parse_config(Path::new("box.toml"), contents).unwrap();
+        let servers = &config.workspaces[0].mcp_servers;
+        assert_eq!(servers.len(), 2);
+        assert_eq!(servers[0].name, "local-helper");
+        assert_eq!(servers[0].command.as_deref(), Some("npx"));
+        assert_eq!(servers[0].args, vec!["-y".to_string(), "@example/mcp-server".to_string()]);
+        assert_eq!(servers[1].url.as_deref(), Some("https://example.com/mcp"));
     }
 
     #[test]

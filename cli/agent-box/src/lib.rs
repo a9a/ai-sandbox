@@ -9,7 +9,8 @@ use compose::{
     write_shared_dind_override,
 };
 use config::{
-    load_config, user_allowlist_path, Defaults, Mount, Workspace, CURRENT_DIRECTORY_DOCKER_PORTS,
+    load_config, user_allowlist_path, Defaults, McpServer, Mount, Workspace,
+    CURRENT_DIRECTORY_DOCKER_PORTS,
 };
 use dialoguer::{theme::ColorfulTheme, FuzzySelect};
 use std::collections::BTreeSet;
@@ -32,6 +33,7 @@ pub enum Agent {
 struct SessionContext {
     workdir: String,
     inner_project_name: String,
+    host_project: PathBuf,
 }
 
 impl Agent {
@@ -217,8 +219,12 @@ fn run_inner(agent: Agent) -> Result<(), String> {
         Some(SessionContext {
             workdir: workspace_container_context(&workspace, mount),
             inner_project_name: inner_compose_project_name(&workspace, mount),
+            host_project: mount.host.clone(),
         })
     };
+    if let Some(session) = session.as_ref() {
+        apply_workspace_mcp_config(agent, &session.host_project, &workspace.mcp_servers)?;
+    }
     if let Some(port_range) = workspace.docker_ports.filter(|_| docker_enabled) {
         println!(
             "Docker ports published to host for '{}': {}",
@@ -453,6 +459,7 @@ fn current_directory_workspace(
         }],
         docker_ports: docker_enabled.then_some(CURRENT_DIRECTORY_DOCKER_PORTS),
         tools: Default::default(),
+        mcp_servers: Default::default(),
         display_name: Some("Current directory".to_string()),
         runtime_name: Some(format!("current-{:016x}", stable_path_hash(path))),
     }
@@ -826,6 +833,131 @@ fn choose_mount(workspace: &Workspace) -> Result<&Mount, String> {
     Ok(&workspace.mounts[selected])
 }
 
+fn apply_workspace_mcp_config(
+    agent: Agent,
+    project: &Path,
+    servers: &[McpServer],
+) -> Result<(), String> {
+    if servers.is_empty() {
+        return Ok(());
+    }
+    let (path, contents) = match agent {
+        Agent::Codex => (project.join(".codex/config.toml"), render_codex_mcp_config(servers)),
+        Agent::Claude => (project.join(".mcp.json"), render_claude_mcp_config(servers)),
+    };
+    match fs::read_to_string(&path) {
+        Ok(existing) if existing == contents => {
+            println!("Workspace MCP config already matches {}", path.display());
+            return Ok(());
+        }
+        Ok(_) => {
+            let choices = [
+                "Use the existing project config (skip workspace MCPs)",
+                "Replace it with workspace MCP config (make a backup)",
+                "Cancel launch",
+            ];
+            let selected = FuzzySelect::with_theme(&ColorfulTheme::default())
+                .with_prompt(format!("{} exists and differs", path.display()))
+                .items(&choices)
+                .default(0)
+                .interact_opt()
+                .map_err(|error| format!("cannot choose MCP config action: {error}"))?;
+            match selected {
+                Some(0) => {
+                    println!("Keeping existing MCP config; workspace MCPs were not applied");
+                    return Ok(());
+                }
+                Some(1) => {
+                    backup_file(&path)?;
+                }
+                _ => return Err("launch cancelled while resolving project MCP config".to_string()),
+            }
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => return Err(format!("cannot read {}: {error}", path.display())),
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
+    }
+    fs::write(&path, contents)
+        .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
+    println!("Wrote workspace MCP config to {}", path.display());
+    Ok(())
+}
+
+fn backup_file(path: &Path) -> Result<PathBuf, String> {
+    let content = fs::read(path).map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+    let extension = path.extension().and_then(|ext| ext.to_str()).unwrap_or_default();
+    let base = path.with_extension(format!("{extension}.agent-box-backup"));
+    let mut backup = base.clone();
+    let mut suffix = 1u32;
+    while backup.exists() {
+        backup = PathBuf::from(format!("{}.{}", base.display(), suffix));
+        suffix += 1;
+    }
+    fs::write(&backup, content)
+        .map_err(|error| format!("cannot create backup {}: {error}", backup.display()))?;
+    println!("Backed up existing config to {}", backup.display());
+    Ok(backup)
+}
+
+fn render_codex_mcp_config(servers: &[McpServer]) -> String {
+    let mut output = String::new();
+    for server in servers {
+        output.push_str(&format!("[mcp_servers.{}]\n", toml_string(&server.name)));
+        if let Some(command) = &server.command {
+            output.push_str(&format!("command = {}\n", toml_string(command)));
+            output.push_str(&format!("args = [{}]\n", server.args.iter().map(|arg| toml_string(arg)).collect::<Vec<_>>().join(", ")));
+        } else if let Some(url) = &server.url {
+            output.push_str(&format!("url = {}\n", toml_string(url)));
+        }
+        output.push('\n');
+    }
+    output
+}
+
+fn render_claude_mcp_config(servers: &[McpServer]) -> String {
+    let entries = servers.iter().map(|server| {
+        let fields = if let Some(command) = &server.command {
+            format!("\"command\": {}, \"args\": [{}]", json_string(command), server.args.iter().map(|arg| json_string(arg)).collect::<Vec<_>>().join(", "))
+        } else {
+            format!("\"type\": \"http\", \"url\": {}", json_string(server.url.as_deref().unwrap_or_default()))
+        };
+        format!("    {}: {{{}}}", json_string(&server.name), fields)
+    }).collect::<Vec<_>>().join(",\n");
+    format!("{{\n  \"mcpServers\": {{\n{entries}\n  }}\n}}\n")
+}
+
+fn toml_string(value: &str) -> String {
+    quote_config_string(value)
+}
+
+fn json_string(value: &str) -> String {
+    quote_config_string(value)
+}
+
+fn quote_config_string(value: &str) -> String {
+    let mut quoted = String::from("\"");
+    for character in value.chars() {
+        match character {
+            '\\' => quoted.push_str("\\\\"),
+            '"' => quoted.push_str("\\\""),
+            '\n' => quoted.push_str("\\n"),
+            '\r' => quoted.push_str("\\r"),
+            '\t' => quoted.push_str("\\t"),
+            '\u{08}' => quoted.push_str("\\b"),
+            '\u{0c}' => quoted.push_str("\\f"),
+            character if character.is_control() && (character as u32) <= 0xffff => {
+                quoted.push_str(&format!("\\u{:04x}", character as u32));
+            }
+            character => quoted.push(character),
+        }
+    }
+    quoted.push('"');
+    quoted
+}
+
 fn format_mount_options(mounts: &[Mount]) -> Vec<String> {
     let width = mounts
         .iter()
@@ -1002,6 +1134,19 @@ fn run_command(mut command: Command) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn renders_workspace_mcp_config_for_both_agents() {
+        let servers = vec![McpServer {
+            name: "docs".to_string(),
+            command: None,
+            args: Vec::new(),
+            url: Some("https://example.com/mcp".to_string()),
+        }];
+        assert!(render_codex_mcp_config(&servers).contains("url = \"https://example.com/mcp\""));
+        assert!(render_claude_mcp_config(&servers).contains("\"type\": \"http\""));
+        assert!(render_claude_mcp_config(&servers).contains("\"mcpServers\""));
+    }
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn temporary_directory(name: &str) -> PathBuf {
@@ -1164,6 +1309,7 @@ mod tests {
             }],
             docker_ports: None,
             tools: Default::default(),
+            mcp_servers: Default::default(),
             display_name: None,
             runtime_name: None,
         };

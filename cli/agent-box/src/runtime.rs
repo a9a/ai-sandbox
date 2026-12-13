@@ -63,6 +63,10 @@ const ASSETS: &[Asset] = &[
         contents: include_bytes!("../../../scripts/agent-entrypoint-lib.sh"),
     },
     Asset {
+        path: "scripts/mise-profile.sh",
+        contents: include_bytes!("../../../scripts/mise-profile.sh"),
+    },
+    Asset {
         path: "scripts/claude-entrypoint.sh",
         contents: include_bytes!("../../../scripts/claude-entrypoint.sh"),
     },
@@ -186,6 +190,7 @@ mod tests {
         assert!(paths.contains(&"proxy/Dockerfile"));
         assert!(paths.contains(&"scripts/claude-entrypoint.sh"));
         assert!(paths.contains(&"scripts/codex-entrypoint.sh"));
+        assert!(paths.contains(&"scripts/mise-profile.sh"));
     }
 
     #[test]

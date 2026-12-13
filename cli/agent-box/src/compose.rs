@@ -401,6 +401,7 @@ mod tests {
             mounts: Vec::new(),
             docker_ports: None,
             tools: Default::default(),
+            mcp_servers: Default::default(),
             display_name: None,
             runtime_name: None,
         }

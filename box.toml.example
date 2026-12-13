@@ -18,6 +18,18 @@ docker_ports = "18000-18099"
 [workspaces.tools]
 rust = "1.85.0"
 
+# MCP servers are added to the selected project's native agent config.
+# Use exactly one of command (stdio) or url (HTTP) for each server.
+[[workspaces.mcp_servers]]
+name = "docs"
+url = "https://developers.openai.com/mcp"
+
+# Example stdio server:
+# [[workspaces.mcp_servers]]
+# name = "local-helper"
+# command = "npx"
+# args = ["-y", "@example/mcp-server"]
+
 [[workspaces.mounts]]
 name = "service-a"
 host = "/path/to/workspace-a/service-a"

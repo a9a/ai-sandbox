@@ -239,6 +239,29 @@ proxy-allowed access to each tool's distribution host (for example, Node and
 Python release hosts), in addition to the domains already needed to build the
 agent image.
 
+## Workspace MCP servers
+
+Declare workspace MCP servers in `box.toml`:
+
+```toml
+[[workspaces.mcp_servers]]
+name = "docs"
+url = "https://developers.openai.com/mcp"
+
+[[workspaces.mcp_servers]]
+name = "local-helper"
+command = "npx"
+args = ["-y", "@example/mcp-server"]
+```
+
+Each server uses exactly one transport: `url` for HTTP or `command` with
+optional `args` for stdio. The launcher writes `.codex/config.toml` for Codex
+or `.mcp.json` for Claude in the selected project. If that file exists and
+differs, choose to keep it (workspace MCPs are skipped for that launch), replace
+it after creating a backup, or cancel. Codex project config may contain other
+settings, so replacement backs up the whole file. Add generated project files
+to the project's `.gitignore` if they should remain local.
+
 `just` and `make` are development-only helpers:
 
 ```bash
