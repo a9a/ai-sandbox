@@ -65,6 +65,11 @@ const ASSETS: &[Asset] = &[
 ];
 
 const INSTRUCTION_ASSETS: &[Asset] = include!(concat!(env!("OUT_DIR"), "/instruction_assets.rs"));
+const SKILL_ASSETS: &[Asset] = include!(concat!(env!("OUT_DIR"), "/skill_assets.rs"));
+
+fn all_assets() -> impl Iterator<Item = &'static Asset> {
+    ASSETS.iter().chain(INSTRUCTION_ASSETS).chain(SKILL_ASSETS)
+}
 
 pub(crate) struct RuntimePaths {
     pub(crate) assets: PathBuf,
@@ -120,7 +125,7 @@ fn home_dir() -> Result<PathBuf, String> {
 }
 
 fn materialize_assets(root: &Path) -> Result<(), String> {
-    for asset in ASSETS.iter().chain(INSTRUCTION_ASSETS) {
+    for asset in all_assets() {
         let path = root.join(asset.path);
         if fs::read(&path).ok().as_deref() == Some(asset.contents) {
             continue;
@@ -139,7 +144,7 @@ fn materialize_assets(root: &Path) -> Result<(), String> {
 }
 
 fn validate_assets(root: &Path) -> Result<(), String> {
-    for asset in ASSETS.iter().chain(INSTRUCTION_ASSETS) {
+    for asset in all_assets() {
         let path = root.join(asset.path);
         if !path.is_file() {
             return Err(format!(
@@ -152,10 +157,7 @@ fn validate_assets(root: &Path) -> Result<(), String> {
 }
 
 fn assets_hash() -> u64 {
-    ASSETS
-        .iter()
-        .chain(INSTRUCTION_ASSETS)
-        .fold(0xcbf29ce484222325, |hash, asset| {
+    all_assets().fold(0xcbf29ce484222325, |hash, asset| {
             let hash = hash_bytes(hash, asset.path.as_bytes());
             hash_bytes(hash, asset.contents)
         })
@@ -174,9 +176,7 @@ mod tests {
 
     #[test]
     fn embedded_runtime_contains_required_build_assets() {
-        let paths = ASSETS
-            .iter()
-            .chain(INSTRUCTION_ASSETS)
+        let paths = all_assets()
             .map(|asset| asset.path)
             .collect::<Vec<_>>();
 
@@ -189,6 +189,23 @@ mod tests {
         assert!(paths.contains(&"scripts/claude-entrypoint.sh"));
         assert!(paths.contains(&"scripts/codex-entrypoint.sh"));
         assert!(paths.contains(&"scripts/mise-profile.sh"));
+    }
+
+    #[test]
+    fn embedded_runtime_contains_local_skills_when_present() {
+        let skill =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skills/branch-review/SKILL.md");
+        let paths = all_assets()
+            .map(|asset| asset.path)
+            .collect::<Vec<_>>();
+
+        assert!(
+            SKILL_ASSETS.iter().all(|asset| asset.path.starts_with("skills/")),
+            "skill assets must live under skills/"
+        );
+        if skill.is_file() {
+            assert!(paths.contains(&"skills/branch-review/SKILL.md"));
+        }
     }
 
     #[test]

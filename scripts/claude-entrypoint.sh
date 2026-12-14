@@ -13,13 +13,22 @@ load_secret_from_file GITHUB_TOKEN "$GITHUB_TOKEN_FILE"
 
 # Keep Claude session file inside persisted .claude dir and expose legacy path.
 if [[ "$(id -u)" -eq 0 ]]; then
-  mkdir -p /home/devops/.claude
-  touch /home/devops/.claude/.claude.json
+  # Create files as devops instead of chowning the host-mounted tree: a
+  # recursive chown rewrites host ownership and fails on read-only files
+  # (e.g. git packs) on Docker Desktop's fakeowner mounts.
+  gosu devops mkdir -p /home/devops/.claude
+  gosu devops touch /home/devops/.claude/.claude.json
   ln -sfn /home/devops/.claude/.claude.json /home/devops/.claude.json
-  find /home/devops/.claude \
-    -path /home/devops/.claude/CLAUDE.md -prune \
-    -o -exec chown -h devops:devops {} +
-  chown -h devops:devops /home/devops/.claude.json || true
+  chown -h devops:devops /home/devops/.claude.json
+  # Docker creates parent dirs of nested mounts (e.g. skills/) as root; hand
+  # just those dirs to devops, non-recursively and best-effort.
+  while IFS= read -r mount_point; do
+    parent="$(dirname "$mount_point")"
+    while [[ "$parent" == /home/devops/.claude/* ]]; do
+      chown devops:devops "$parent" 2>/dev/null || true
+      parent="$(dirname "$parent")"
+    done
+  done < <(awk '$5 ~ "^/home/devops/\\.claude/" { print $5 }' /proc/self/mountinfo)
 fi
 
 if [[ "$#" -eq 0 ]]; then

@@ -93,6 +93,15 @@ impl Agent {
         }
     }
 
+    /// Directory where bundled skills are mounted; `None` when the agent has no
+    /// bundled skill support yet.
+    fn skills_container_dir(self) -> Option<&'static str> {
+        match self {
+            Agent::Claude => Some("/home/devops/.claude/skills"),
+            Agent::Codex => None,
+        }
+    }
+
     fn default_home(self) -> Option<PathBuf> {
         let home = env::var_os("HOME").map(PathBuf::from)?;
         Some(match self {

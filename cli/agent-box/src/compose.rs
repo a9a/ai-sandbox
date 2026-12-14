@@ -32,6 +32,7 @@ pub(crate) fn write_compose_override(
     let mut contents = String::from("services:\n");
     write_service_mounts(&mut contents, agent.service(), workspace);
     write_instruction_mount(&mut contents, agent, &instruction_path);
+    write_skill_mounts(&mut contents, agent, &skill_directories(sandbox_dir)?);
     contents.push_str("    command: [\"sleep\", \"infinity\"]\n");
     if let Some(port_range) = workspace.docker_ports.filter(|_| docker_enabled) {
         write_port_environment(&mut contents, port_range);
@@ -220,6 +221,41 @@ fn write_instruction_mount(contents: &mut String, agent: Agent, path: &Path) {
         yaml_path(path),
         agent.instruction_container_path()
     ));
+}
+
+fn skill_directories(sandbox_dir: &Path) -> Result<Vec<PathBuf>, String> {
+    let skills_dir = sandbox_dir.join("skills");
+    let entries = match fs::read_dir(&skills_dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(format!("cannot read {}: {error}", skills_dir.display())),
+    };
+    let mut directories = entries
+        .map(|entry| {
+            entry
+                .map(|entry| entry.path())
+                .map_err(|error| error.to_string())
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    directories.retain(|path| path.join("SKILL.md").is_file());
+    directories.sort();
+    Ok(directories)
+}
+
+fn write_skill_mounts(contents: &mut String, agent: Agent, directories: &[PathBuf]) {
+    let Some(skills_container_dir) = agent.skills_container_dir() else {
+        return;
+    };
+    for directory in directories {
+        let Some(name) = directory.file_name() else {
+            continue;
+        };
+        contents.push_str(&format!(
+            "      - type: bind\n        source: {}\n        target: {}\n        read_only: true\n",
+            yaml_path(directory),
+            yaml_quote(&format!("{skills_container_dir}/{}", name.to_string_lossy()))
+        ));
+    }
 }
 
 fn workspace_runtime_name(workspace: &Workspace) -> String {
@@ -426,6 +462,45 @@ mod tests {
             display_name: None,
             runtime_name: None,
         }
+    }
+
+    #[test]
+    fn bundled_skills_are_mounted_read_only_for_claude_only() {
+        let directories = vec![PathBuf::from("/runtime/skills/branch-review")];
+
+        let mut claude = String::new();
+        write_skill_mounts(&mut claude, Agent::Claude, &directories);
+        assert_eq!(
+            claude,
+            "      - type: bind\n        source: \"/runtime/skills/branch-review\"\n        target: \"/home/devops/.claude/skills/branch-review\"\n        read_only: true\n"
+        );
+
+        let mut codex = String::new();
+        write_skill_mounts(&mut codex, Agent::Codex, &directories);
+        assert!(codex.is_empty());
+    }
+
+    #[test]
+    fn skill_directories_require_skill_manifest() {
+        let root = std::env::temp_dir().join(format!(
+            "ai-sandbox-skills-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(root.join("skills/with-manifest")).unwrap();
+        fs::create_dir_all(root.join("skills/without-manifest")).unwrap();
+        fs::write(root.join("skills/with-manifest/SKILL.md"), "---\nname: x\n---\n").unwrap();
+
+        assert_eq!(
+            skill_directories(&root).unwrap(),
+            vec![root.join("skills/with-manifest")]
+        );
+        assert!(skill_directories(&root.join("missing")).unwrap().is_empty());
+
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
