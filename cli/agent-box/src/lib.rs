@@ -93,12 +93,11 @@ impl Agent {
         }
     }
 
-    /// Directory where bundled skills are mounted; `None` when the agent has no
-    /// bundled skill support yet.
-    fn skills_container_dir(self) -> Option<&'static str> {
+    /// Directory where bundled skills are mounted for this agent.
+    fn skills_container_dir(self) -> &'static str {
         match self {
-            Agent::Claude => Some("/home/devops/.claude/skills"),
-            Agent::Codex => None,
+            Agent::Claude => "/home/devops/.claude/skills",
+            Agent::Codex => "/home/devops/.codex/skills",
         }
     }
 

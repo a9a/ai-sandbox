@@ -243,9 +243,7 @@ fn skill_directories(sandbox_dir: &Path) -> Result<Vec<PathBuf>, String> {
 }
 
 fn write_skill_mounts(contents: &mut String, agent: Agent, directories: &[PathBuf]) {
-    let Some(skills_container_dir) = agent.skills_container_dir() else {
-        return;
-    };
+    let skills_container_dir = agent.skills_container_dir();
     for directory in directories {
         let Some(name) = directory.file_name() else {
             continue;
@@ -465,7 +463,7 @@ mod tests {
     }
 
     #[test]
-    fn bundled_skills_are_mounted_read_only_for_claude_only() {
+    fn bundled_skills_are_mounted_read_only_for_both_agents() {
         let directories = vec![PathBuf::from("/runtime/skills/branch-review")];
 
         let mut claude = String::new();
@@ -477,7 +475,10 @@ mod tests {
 
         let mut codex = String::new();
         write_skill_mounts(&mut codex, Agent::Codex, &directories);
-        assert!(codex.is_empty());
+        assert_eq!(
+            codex,
+            "      - type: bind\n        source: \"/runtime/skills/branch-review\"\n        target: \"/home/devops/.codex/skills/branch-review\"\n        read_only: true\n"
+        );
     }
 
     #[test]

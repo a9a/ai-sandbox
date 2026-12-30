@@ -6,3 +6,5 @@ secrets/*.txt
 box.toml
 target/
 cli/agent-box/target/
+claude-test/
+.DS_Store
