@@ -101,6 +101,11 @@ fi
 
 compose build "$AGENT_SERVICE"
 
+if [[ "$AGENT_KIND" == "claude" ]]; then
+  compose run --rm --entrypoint sh "$AGENT_SERVICE" -c \
+    'chown devops:devops /home/devops/.claude'
+fi
+
 compose run --rm "$AGENT_SERVICE" sh -lc '
   set -eu
   rg --version
