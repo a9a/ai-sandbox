@@ -251,7 +251,10 @@ fn write_skill_mounts(contents: &mut String, agent: Agent, directories: &[PathBu
         contents.push_str(&format!(
             "      - type: bind\n        source: {}\n        target: {}\n        read_only: true\n",
             yaml_path(directory),
-            yaml_quote(&format!("{skills_container_dir}/{}", name.to_string_lossy()))
+            yaml_quote(&format!(
+                "{skills_container_dir}/{}",
+                name.to_string_lossy()
+            ))
         ));
     }
 }
@@ -493,7 +496,11 @@ mod tests {
         ));
         fs::create_dir_all(root.join("skills/with-manifest")).unwrap();
         fs::create_dir_all(root.join("skills/without-manifest")).unwrap();
-        fs::write(root.join("skills/with-manifest/SKILL.md"), "---\nname: x\n---\n").unwrap();
+        fs::write(
+            root.join("skills/with-manifest/SKILL.md"),
+            "---\nname: x\n---\n",
+        )
+        .unwrap();
 
         assert_eq!(
             skill_directories(&root).unwrap(),

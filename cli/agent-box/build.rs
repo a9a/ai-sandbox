@@ -62,7 +62,12 @@ fn write_asset_table(
         .unwrap_or_else(|error| panic!("cannot write {}: {error}", output_path.display()));
 }
 
-fn collect_paths(root: &Path, directory: &Path, include: fn(&Path) -> bool, paths: &mut Vec<PathBuf>) {
+fn collect_paths(
+    root: &Path,
+    directory: &Path,
+    include: fn(&Path) -> bool,
+    paths: &mut Vec<PathBuf>,
+) {
     let entries = fs::read_dir(directory)
         .unwrap_or_else(|error| panic!("cannot read {}: {error}", directory.display()));
     for entry in entries {

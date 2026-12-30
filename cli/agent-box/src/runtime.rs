@@ -158,9 +158,9 @@ fn validate_assets(root: &Path) -> Result<(), String> {
 
 fn assets_hash() -> u64 {
     all_assets().fold(0xcbf29ce484222325, |hash, asset| {
-            let hash = hash_bytes(hash, asset.path.as_bytes());
-            hash_bytes(hash, asset.contents)
-        })
+        let hash = hash_bytes(hash, asset.path.as_bytes());
+        hash_bytes(hash, asset.contents)
+    })
 }
 
 fn hash_bytes(initial: u64, bytes: &[u8]) -> u64 {
@@ -176,9 +176,7 @@ mod tests {
 
     #[test]
     fn embedded_runtime_contains_required_build_assets() {
-        let paths = all_assets()
-            .map(|asset| asset.path)
-            .collect::<Vec<_>>();
+        let paths = all_assets().map(|asset| asset.path).collect::<Vec<_>>();
 
         assert!(paths.contains(&"docker-compose.yml"));
         assert!(paths.contains(&"docker-compose.docker.yml"));
@@ -195,12 +193,12 @@ mod tests {
     fn embedded_runtime_contains_local_skills_when_present() {
         let skill =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skills/branch-review/SKILL.md");
-        let paths = all_assets()
-            .map(|asset| asset.path)
-            .collect::<Vec<_>>();
+        let paths = all_assets().map(|asset| asset.path).collect::<Vec<_>>();
 
         assert!(
-            SKILL_ASSETS.iter().all(|asset| asset.path.starts_with("skills/")),
+            SKILL_ASSETS
+                .iter()
+                .all(|asset| asset.path.starts_with("skills/")),
             "skill assets must live under skills/"
         );
         if skill.is_file() {
